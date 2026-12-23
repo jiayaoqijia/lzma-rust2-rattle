@@ -1,0 +1,44 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For callers: facts about the definition that a program built on the decoder may need.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, cond, eqb, false, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌≡◌, ◌≤◌, ◌&&◌
+from native.Bool use ltb-eq-true_iff
+from native.Bits use two-pow-le-two-pow
+from native.Nat use mul-le-mul_right
+from std.Path use ap, refl, sym, ◌∙◌
+from Rattle.lzma_rust2.types use Error
+from Rattle.lzma_rust2.specs use at, varint, dict_of, check_size
+
+and-false : (x : Bool) → (x && false) ≡ false
+and-false true = refl
+and-false false = refl
+
+-- A byte below 128 is a whole variable-length integer (section 1.2 of the .xz format), 0 included.
+pub varint-byte : (inp : List ℕ) (i : ℕ) → i < length inp → at inp i < 128
+    → varint inp i ≡ Ok (at inp i, i + 1)
+varint-byte inp i l b =
+    let v : 0 + at inp i * 1 ≡ at inp i = omega in
+    let r : Result (ℕ × ℕ) Error = Ok (0 + at inp i * 1, i + 1) in
+    let s : varint inp i ≡ r =
+        rw ((ltb-eq-true_iff i (length inp)).1 l, (ltb-eq-true_iff (at inp i) 128).1 b, and-false (eqb (at inp i) 0)) refl in
+    s ∙ ap (λ x. Ok (x, i + 1)) v
+
+-- The dictionary of an LZMA2 filter in a .xz Block Header (section 5.3.1) has at least 4 KiB.
+pub dict_of-least : (b : ℕ) → 4096 ≤ dict_of b
+dict_of-least b = go (eqb b 40) refl
+  where
+    go : (x : Bool) → eqb b 40 ≡ x → 4096 ≤ dict_of b
+    go true e = rw e (omega)
+    go false e =
+        let P : 2 ^ 11 ≤ 2 ^ (b / 2 + 11) = two-pow-le-two-pow 11 (b / 2 + 11) (omega) in
+        let m : 2 * 2 ^ (b / 2 + 11) ≤ (2 + b % 2) * 2 ^ (b / 2 + 11) = mul-le-mul_right (2 ^ (b / 2 + 11)) (omega) in
+        rw e (omega (P, m))
+
+-- A check has at most 32 bytes, those of SHA-256.
+pub check_size-most : (t : ℕ) → check_size t ≤ 32
+check_size-most t = grind

@@ -1,0 +1,66 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For the contracts of functions that aren't public, and for the proofs: the same division, a bit at a time in a
+-- register whose lowest bit stands for the highest power.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌
+from Rattle.crc.specs.Crc use Parameters, reversed
+from native.Bits use test_bit
+from native.List use get_elem?
+from std.Bool use Bool, cond
+from std.List use List, [], map, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The register after one bit of 0, after some, and after these bytes. `poly` has its bits in reverse order.
+unfoldable pub shifted : (poly crc : ℕ) → ℕ
+shifted poly crc = bit_xor (crc / 2) (cond (test_bit crc 0) poly 0)
+
+unfoldable pub after : (poly bits crc : ℕ) → ℕ
+after poly zero crc = crc
+after poly (suc n) crc = after poly n (shifted poly crc)
+
+unfoldable pub register : (poly crc : ℕ) → List ℕ → ℕ
+register poly crc [] = crc
+register poly crc (byte ∷ rest) = register poly (after poly 8 (bit_xor crc byte)) rest
+
+-- If `refin` isn't set, the code keeps the register in the other order: its highest bit is the highest power. This
+-- turns one form into the other, for a register and for a byte.
+abbrev pub turned : (refin : Bool) (bits word : ℕ) → ℕ
+turned refin bits word = cond refin word (reversed bits word)
+
+abbrev pub reflected : Parameters → ℕ
+reflected alg = reversed alg.width alg.poly
+
+-- How a word holds a register, in either order
+abbrev pub stored : (bits : ℕ) → Parameters → (register : ℕ) → ℕ
+stored bits alg register = turned alg.refin bits (reversed alg.width register)
+
+-- And the way back
+abbrev pub read : (bits : ℕ) → Parameters → (word : ℕ) → ℕ
+read bits alg word = reversed alg.width (turned alg.refin bits word)
+
+-- That a word is what `stored` gives for the register that it holds
+abbrev pub IsStored : (bits : ℕ) → Parameters → (word : ℕ) → Type 0
+IsStored bits alg word = word ≡ stored bits alg (read bits alg word)
+
+-- What a byte becomes in a register with nothing else, when `lane` more bytes of 0 follow it
+abbrev pub entry : (bits : ℕ) → Parameters → (lane byte : ℕ) → ℕ
+entry bits alg lane byte =
+    turned alg.refin bits (after (reflected alg) (8 * (lane + 1)) (turned alg.refin 8 byte))
+
+-- The word after these bytes
+abbrev pub updated : (bits : ℕ) → Parameters → (word : ℕ) → List ℕ → ℕ
+updated bits alg word bytes =
+    turned alg.refin bits
+      (register (reflected alg) (turned alg.refin bits word) (map (turned alg.refin 8) bytes))
+
+-- A lane of a table has the entry of each byte, and the lanes follow each other.
+abbrev pub IsLane : {W : Type 0} → (W → ℕ) → (bits : ℕ) → Parameters → (lane : ℕ) → List W → Type 0
+IsLane value bits alg lane words =
+    (byte : ℕ) (word : _) → get_elem? words byte ≡ some word → value word ≡ entry bits alg lane byte
+
+abbrev pub AreLanes : {W : Type 0} → (W → ℕ) → (bits : ℕ) → Parameters → List (List W) → Type 0
+AreLanes value bits alg lanes =
+    (lane : ℕ) (words : _) → get_elem? lanes lane ≡ some words → IsLane value bits alg lane words

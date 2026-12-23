@@ -1,0 +1,519 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the code does to a word, whichever way it holds the register.
+
+from Prim.Native.Nat use bit_xor, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.BitOrder use ReversesBits
+from Rattle.crc.specs use Parameters, fed, reversed, start
+from Rattle.crc.specs.Internal use IsStored, after, read, reflected, register, shifted, stored, turned, updated
+from Rattle.crc.specs.Lemmas.Bits use
+    back, in_order, reversed-down, reversed-lt, reversed-mod, reversed-reversed, reversed-up, turned-lt,
+    turned-turned, turned-xor, wider
+from Rattle.crc.specs.Lemmas.Division use reversed-fed, taken
+from Rattle.crc.specs.Lemmas.Register use
+    after-add, after-small, in_slices, one_byte, register-append, shifted-small, slices
+from native.Bits use
+    bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, digit_laws, eq_of_test_bit-eq, test_bit, test_bit-zero,
+    test_bit_def, test_bit_of_lt-two-pow, two-pow-pos
+from native.Bool use eqb
+from native.List use get_elem?
+from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt, pow-suc
+from std.Bool use Bool, beq, cond, false, true
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bounds
+
+none_above : (n k : ℕ) → n < 2 ^ k → n / 2 ^ k ≡ 0
+none_above n k small = eq_of_test_bit-eq _ _ λ i. simp digit_laws (test_bit_of_lt-two-pow k n (k + i) small omega)
+
+pub reversed-zero : (w : ℕ) → reversed w 0 ≡ 0
+reversed-zero w = eq_of_test_bit-eq _ _ λ i. simp in_order grind_qf
+
+pub turned-zero : (refin : Bool) (w : ℕ) → turned refin w 0 ≡ 0
+turned-zero true w = refl
+turned-zero false w = reversed-zero w
+
+pub reflected-small : (alg : Parameters) (bits : ℕ) → alg.width ≤ bits → reflected alg < 2 ^ bits
+reflected-small alg bits fits = wider alg.width bits _ fits (reversed-lt alg.width alg.poly)
+
+pub stored-lt : (bits : ℕ) (alg : Parameters) (r : ℕ) → alg.width ≤ bits → stored bits alg r < 2 ^ bits
+stored-lt bits alg r fits =
+    turned-lt alg.refin bits _ (wider alg.width bits _ fits (reversed-lt alg.width r))
+
+-- `reverse_bits` is `reversed`.
+pub reverses : (bits n result : ℕ)
+    → result < 2 ^ bits
+    → ReversesBits bits n result
+    → result ≡ reversed bits n
+reverses bits n result small does = eq_of_test_bit-eq _ _ λ i. same i omega
+  where
+    at : (i : ℕ) → i < bits → test_bit result i ≡ test_bit n (bits - 1 - i)
+    at i below = test_bit_def result i ∙ ap (λ d. eqb d 1) (does i below) ∙ sym (test_bit_def n (bits - 1 - i))
+    same : (i : ℕ) → (i < bits) ⊎ (bits ≤ i) → test_bit result i ≡ test_bit (reversed bits n) i
+    same i (inl below) = simp in_order (grind only (at i below, below))
+    same i (inr above) =
+        let none = test_bit_of_lt-two-pow bits result i small above in
+        simp in_order (grind only (none, above))
+
+-- The value that an `if` gives
+pub chosen : {A : Type 0} (test : Bool) (x y result : A)
+    → ((test ≡ true) × (result ≡ x)) ⊎ ((test ≡ false) × (result ≡ y))
+    → result ≡ cond test x y
+chosen test x y result (inl way) = way.1 ∙ ap (λ b. cond b x y) (sym way.0)
+chosen test x y result (inr way) = way.1 ∙ ap (λ b. cond b x y) (sym way.0)
+
+-- ---- To store a register, and to read it
+
+pub start_is : (refin : Bool) (w bits r : ℕ)
+    → w ≤ bits
+    → cond refin (reversed bits r / 2 ^ (bits - w)) (r * 2 ^ (bits - w) % 2 ^ bits)
+    ≡ turned refin bits (reversed w r)
+start_is true w bits r fits = reversed-down w bits r fits
+start_is false w bits r fits = reversed-up w bits r fits
+
+pub read-stored : (bits : ℕ) (alg : Parameters) (r : ℕ)
+    → alg.width ≤ bits
+    → read bits alg (stored bits alg r) ≡ r % 2 ^ alg.width
+read-stored bits alg r fits =
+    ap (reversed alg.width)
+      (turned-turned alg.refin bits _ (wider alg.width bits _ fits (reversed-lt alg.width r)))
+    ∙ reversed-reversed alg.width r
+
+pub stored-is_stored : (bits : ℕ) (alg : Parameters) (r : ℕ)
+    → alg.width ≤ bits
+    → IsStored bits alg (stored bits alg r)
+stored-is_stored bits alg r fits =
+    ap (turned alg.refin bits)
+      (sym (ap (reversed alg.width) (read-stored bits alg r fits) ∙ reversed-mod alg.width r))
+
+-- The three steps of `shown`, for each of the four orders
+shown_is : (refin refout : Bool) (w bits word : ℕ)
+    → w ≤ bits
+    → word ≡ turned refin bits (reversed w (reversed w (turned refin bits word)))
+    → cond refout (cond (beq refin refout) word (reversed bits word))
+        (cond (beq refin refout) word (reversed bits word) / 2 ^ (bits - w))
+    ≡ cond refout (reversed w (reversed w (turned refin bits word))) (reversed w (turned refin bits word))
+shown_is true true w bits word fits is_stored = is_stored
+shown_is true false w bits word fits is_stored = reversed-down w bits word fits
+shown_is false true w bits word fits is_stored =
+    ap (reversed bits) is_stored
+    ∙ back bits _ (wider w bits _ fits (reversed-lt w _))
+shown_is false false w bits word fits is_stored =
+    ap (λ it. it / 2 ^ (bits - w)) is_stored
+    ∙ reversed-down w bits _ fits
+    ∙ reversed-reversed w _
+    ∙ mod-eq_of_lt (reversed-lt w _)
+
+pub shown_steps : (refin refout : Bool) (w bits word one two : ℕ)
+    → w ≤ bits
+    → word ≡ turned refin bits (reversed w (reversed w (turned refin bits word)))
+    → one ≡ cond (beq refin refout) word (reversed bits word)
+    → two ≡ cond refout one (one / 2 ^ (bits - w))
+    → two ≡ cond refout (reversed w (reversed w (turned refin bits word))) (reversed w (turned refin bits word))
+shown_steps refin refout w bits word one two fits is_stored first second =
+    second
+    ∙ ap (λ it. cond refout it (it / 2 ^ (bits - w))) first
+    ∙ shown_is refin refout w bits word fits is_stored
+
+-- What `shown` gives for a stored register is what is shown of the register.
+pub kept : (bits : ℕ) (alg : Parameters) (r word : ℕ)
+    → alg.width ≤ bits
+    → word ≡ stored bits alg r
+    → IsStored bits alg word
+kept bits alg r word fits is = rw is (stored-is_stored bits alg r fits)
+
+pub kept-lt : (bits : ℕ) (alg : Parameters) (r word : ℕ)
+    → alg.width ≤ bits
+    → word ≡ stored bits alg r
+    → word < 2 ^ bits
+kept-lt bits alg r word fits is = rw is (stored-lt bits alg r fits)
+
+-- The register that a word was made from
+pub holds : (bits : ℕ) (alg : Parameters) (r word : ℕ)
+    → alg.width ≤ bits
+    → r < 2 ^ alg.width
+    → word ≡ stored bits alg r
+    → read bits alg word ≡ r
+holds bits alg r word fits small is =
+    ap (read bits alg) is ∙ read-stored bits alg r fits ∙ mod-eq_of_lt small
+
+pub stored-start : (bits : ℕ) (alg : Parameters) (r word : ℕ)
+    → word ≡ stored bits alg r
+    → word ≡ stored bits alg (start alg.width r)
+stored-start bits alg r word is = is ∙ ap (turned alg.refin bits) (sym (reversed-mod alg.width r))
+
+-- ---- One bit
+
+to_the_right : (word p : ℕ) → bit_xor (word / 2 ^ 1) (cond (eqb (word % 256 % 2) 1) p 0) ≡ shifted p word
+unfolding shifted
+to_the_right word p =
+    let same : word % 256 % 2 ≡ word % 2 = omega in
+    ap (λ b. bit_xor (word / 2) (cond b p 0)) (ap (λ n. eqb n 1) same ∙ sym (test_bit-zero word))
+
+top : (bits word : ℕ)
+    → 1 ≤ bits
+    → word < 2 ^ bits
+    → eqb (word / 2 ^ (bits - 1) % 256) 1 ≡ test_bit word (bits - 1)
+top bits word least small =
+    let two : 2 ^ bits ≡ 2 ^ (bits - 1) * 2 =
+      let next : bits ≡ suc (bits - 1) = omega in ap (λ k. 2 ^ k) next ∙ pow-suc 2 (bits - 1) in
+    let few : word / 2 ^ (bits - 1) < 2 = at_most (2 ^ (bits - 1)) (two-pow-pos (bits - 1)) (rw (sym two) small) in
+    let same : word / 2 ^ (bits - 1) % 256 ≡ word / 2 ^ (bits - 1) % 2 = omega few in
+    ap (λ n. eqb n 1) same ∙ sym (test_bit_def word (bits - 1))
+  where
+    at_most : (d : ℕ) → 0 < d → word < d * 2 → word / d < 2
+    at_most d pos_d less = let both = div-lt_iff_lt-mul {k = d} {x = word} {y = 2} pos_d in both.1 (omega less)
+
+to_the_left : (bits word p : ℕ)
+    → 1 ≤ bits
+    → word < 2 ^ bits
+    → p < 2 ^ bits
+    → bit_xor (word * 2 ^ 1 % 2 ^ bits) (cond (eqb (word / 2 ^ (bits - 1) % 256) 1) p 0)
+    ≡ reversed bits (shifted (reversed bits p) (reversed bits word))
+unfolding shifted
+to_the_left bits word p least small small_poly =
+    ap (λ b. bit_xor (word * 2 ^ 1 % 2 ^ bits) (cond b p 0)) (top bits word least small)
+    ∙ eq_of_test_bit-eq _ _
+        λ i. simp in_order (grind (in_order, test_bit_of_lt-two-pow bits p i small_poly))
+
+pub shifted_is : (refin : Bool) (bits word p : ℕ)
+    → 1 ≤ bits
+    → word < 2 ^ bits
+    → p < 2 ^ bits
+    → cond refin (bit_xor (word / 2 ^ 1) (cond (eqb (word % 256 % 2) 1) p 0))
+        (bit_xor (word * 2 ^ 1 % 2 ^ bits) (cond (eqb (word / 2 ^ (bits - 1) % 256) 1) p 0))
+    ≡ turned refin bits (shifted (turned refin bits p) (turned refin bits word))
+shifted_is true bits word p least small small_poly = to_the_right word p
+shifted_is false bits word p least small small_poly = to_the_left bits word p least small small_poly
+
+-- ---- One byte alone
+
+pub placed : (refin : Bool) (bits byte : ℕ)
+    → 8 ≤ bits
+    → byte < 2 ^ 8
+    → cond refin byte (byte * 2 ^ (bits - 8) % 2 ^ bits) ≡ turned refin bits (turned refin 8 byte)
+placed true bits byte enough small = refl
+placed false bits byte enough small = reversed-up 8 bits byte enough
+
+pub turned8-lt : (refin : Bool) (bits byte : ℕ) → 8 ≤ bits → byte < 2 ^ 8 → turned refin 8 byte < 2 ^ bits
+turned8-lt refin bits byte enough small = wider 8 bits _ enough (turned-lt refin 8 byte small)
+
+pub once_more : (refin : Bool) (bits p n x word next : ℕ)
+    → p < 2 ^ bits
+    → x < 2 ^ bits
+    → word ≡ turned refin bits (after p n x)
+    → next ≡ turned refin bits (shifted p (turned refin bits word))
+    → next ≡ turned refin bits (after p (suc n) x)
+unfolding after
+once_more refin bits p n x word next small_poly small is next_is =
+    let more : n + 1 ≡ suc n = omega in
+    next_is
+    ∙ ap (λ it. turned refin bits (shifted p it))
+        (ap (turned refin bits) is ∙ turned-turned refin bits _ (after-small p bits n x small_poly small))
+    ∙ ap (turned refin bits) (sym (after-add p n 1 x) ∙ ap (λ k. after p k x) more)
+
+pub next-lt : (refin : Bool) (bits p word next : ℕ)
+    → p < 2 ^ bits
+    → word < 2 ^ bits
+    → next ≡ turned refin bits (shifted p (turned refin bits word))
+    → next < 2 ^ bits
+next-lt refin bits p word next small_poly small is =
+    rw is (turned-lt refin bits _ (shifted-small p bits _ small_poly (turned-lt refin bits word small)))
+
+-- ---- The byte that meets the next one, and the rest
+
+pub lead_none : (refin : Bool) (bits word place : ℕ)
+    → word < 2 ^ bits
+    → bits ≤ 8 * place
+    → 0 ≡ turned refin 8 (turned refin bits word / 2 ^ (8 * place) % 256)
+lead_none refin bits word place small above =
+    sym (ap (turned refin 8)
+          (ap (λ n. n % 256)
+            (none_above _ (8 * place) (wider bits (8 * place) _ above (turned-lt refin bits word small))))
+        ∙ turned-zero refin 8)
+
+pub lead_low : (bits word place : ℕ)
+    → 8 + 8 * place ≤ bits
+    → word / 2 ^ (bits - 8 - 8 * place) % 2 ^ 8
+    ≡ reversed 8 (reversed bits word / 2 ^ (8 * place) % 2 ^ 8)
+lead_low bits word place fits =
+    let below = 8 * place in
+    eq_of_test_bit-eq _ _ λ i. low_bits bits word below i fits
+  where
+    low_bits : (bits word below i : ℕ)
+        → 8 + below ≤ bits
+        → test_bit (word / 2 ^ (bits - 8 - below) % 2 ^ 8) i
+        ≡ test_bit (reversed 8 (reversed bits word / 2 ^ below % 2 ^ 8)) i
+    low_bits bits word below i fits = simp in_order (grind in_order)
+
+pub lead_some : (refin : Bool) (bits word place : ℕ)
+    → 8 + 8 * place ≤ bits
+    → cond refin (word / 2 ^ (8 * place) % 256) (word / 2 ^ (bits - 8 - 8 * place) % 256)
+    ≡ turned refin 8 (turned refin bits word / 2 ^ (8 * place) % 256)
+lead_some true bits word place fits = refl
+lead_some false bits word place fits = lead_low bits word place fits
+
+pub rest_none : (refin : Bool) (bits word : ℕ)
+    → word < 2 ^ bits
+    → bits ≤ 8
+    → 0 ≡ turned refin bits (turned refin bits word / 2 ^ 8)
+rest_none refin bits word small few =
+    sym (ap (turned refin bits) (none_above _ 8 (wider bits 8 _ few (turned-lt refin bits word small)))
+        ∙ turned-zero refin bits)
+
+pub rest_up : (bits word : ℕ)
+    → 8 ≤ bits
+    → word < 2 ^ bits
+    → word * 2 ^ 8 % 2 ^ bits ≡ reversed bits (reversed bits word / 2 ^ 8)
+rest_up bits word enough small = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+pub rest_some : (refin : Bool) (bits word : ℕ)
+    → 8 ≤ bits
+    → word < 2 ^ bits
+    → cond refin (word / 2 ^ 8) (word * 2 ^ 8 % 2 ^ bits)
+    ≡ turned refin bits (turned refin bits word / 2 ^ 8)
+rest_some true bits word enough small = refl
+rest_some false bits word enough small = rest_up bits word enough small
+
+-- ---- A byte of the message
+
+-- A step of `bytewise`: the entry of the byte that is met, and the rest
+pub stepped : (refin : Bool) (bits p word byte : ℕ)
+    → 8 ≤ bits
+    → p < 2 ^ bits
+    → word < 2 ^ bits
+    → byte < 2 ^ 8
+    → bit_xor
+        (turned refin bits
+          (after p 8 (turned refin 8 (bit_xor byte (turned refin 8 (turned refin bits word / 2 ^ (8 * 0) % 256))))))
+        (turned refin bits (turned refin bits word / 2 ^ 8))
+    ≡ turned refin bits (after p 8 (bit_xor (turned refin bits word) (turned refin 8 byte)))
+stepped refin bits p word byte enough small_poly small small_byte =
+    let c = turned refin bits word in
+    let whole : c / 2 ^ (8 * 0) % 256 ≡ c % 2 ^ 8 = omega in
+    let met : turned refin 8 (bit_xor byte (turned refin 8 (c / 2 ^ (8 * 0) % 256)))
+        ≡ bit_xor (turned refin 8 byte) (c % 2 ^ 8) =
+      turned-xor refin 8 byte _
+      ∙ ap (bit_xor (turned refin 8 byte)) (turned-turned refin 8 _ omega ∙ whole) in
+    ap (λ it. bit_xor (turned refin bits (after p 8 it)) (turned refin bits (c / 2 ^ 8))) met
+    ∙ sym (turned-xor refin bits _ (c / 2 ^ 8))
+    ∙ ap (turned refin bits) (sym (one_byte p c (turned refin 8 byte)))
+
+pub stepped-lt : (refin : Bool) (bits p word byte : ℕ)
+    → 8 ≤ bits
+    → p < 2 ^ bits
+    → word < 2 ^ bits
+    → byte < 2 ^ 8
+    → after p 8 (bit_xor (turned refin bits word) (turned refin 8 byte)) < 2 ^ bits
+stepped-lt refin bits p word byte enough small_poly small small_byte =
+    after-small p bits 8 _ small_poly
+      (bit_xor-lt-two-pow bits _ _ (turned-lt refin bits word small)
+        (turned8-lt refin bits byte enough small_byte))
+
+-- The byte is taken, and the rest of the message is left.
+pub byte_step : (refin : Bool) (bits p word byte next : ℕ) (rest : List ℕ)
+    → 8 ≤ bits
+    → p < 2 ^ bits
+    → word < 2 ^ bits
+    → byte < 2 ^ 8
+    → next ≡ bit_xor
+        (turned refin bits
+          (after p 8 (turned refin 8 (bit_xor byte (turned refin 8 (turned refin bits word / 2 ^ (8 * 0) % 256))))))
+        (turned refin bits (turned refin bits word / 2 ^ 8))
+    → (next < 2 ^ bits)
+    × (register p (turned refin bits next) (map (turned refin 8) rest)
+      ≡ register p (turned refin bits word) (map (turned refin 8) (byte ∷ rest)))
+unfolding register
+byte_step refin bits p word byte next rest enough small_poly small small_byte is =
+    let less = stepped-lt refin bits p word byte enough small_poly small small_byte in
+    let value = is ∙ stepped refin bits p word byte enough small_poly small small_byte in
+    (rw value (turned-lt refin bits _ less),
+      ap (λ it. register p it (map (turned refin 8) rest))
+        (ap (turned refin bits) value ∙ turned-turned refin bits _ less))
+
+-- Nothing is left.
+pub all_done : (refin : Bool) (bits p word : ℕ) (all : ℕ)
+    → word < 2 ^ bits
+    → register p (turned refin bits word) [] ≡ all
+    → word ≡ turned refin bits all
+unfolding register
+all_done refin bits p word all small is =
+    sym (turned-turned refin bits word small) ∙ ap (turned refin bits) is
+
+-- ---- The whole message
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes bytes = (i x : ℕ) → get_elem? bytes i ≡ some x → x < 2 ^ 8
+
+pub taken_is : (refin : Bool) (byte : ℕ) → byte < 2 ^ 8 → turned refin 8 byte ≡ taken refin byte
+taken_is true byte small = sym (back 8 byte small)
+taken_is false byte small = sym (reversed-mod 8 byte)
+
+pub all_taken : (refin : Bool) (bytes : List ℕ)
+    → AreBytes bytes
+    → map (turned refin 8) bytes ≡ map (taken refin) bytes
+all_taken refin [] small = refl
+all_taken refin (x ∷ xs) small =
+    ap₂ ◌∷◌ (taken_is refin x (small 0 x refl)) (all_taken refin xs λ i y at. small (suc i) y at)
+
+updated_is : (bits : ℕ) (alg : Parameters) (r : ℕ) (bytes : List ℕ)
+    → alg.width ≤ bits
+    → map (turned alg.refin 8) bytes ≡ map (taken alg.refin) bytes
+    → updated bits alg (stored bits alg r) bytes ≡ stored bits alg (fed alg r bytes)
+updated_is bits alg r bytes fits same =
+    ap (turned alg.refin bits)
+      (ap₂ (register (reflected alg))
+          (turned-turned alg.refin bits _ (wider alg.width bits _ fits (reversed-lt alg.width r)))
+          same
+        ∙ sym (reversed-fed alg r bytes))
+
+-- `update` divides.
+pub divided : (bits : ℕ) (alg : Parameters) (r word next : ℕ) (bytes : List ℕ)
+    → alg.width ≤ bits
+    → AreBytes bytes
+    → word ≡ stored bits alg r
+    → next ≡ updated bits alg word bytes
+    → next ≡ stored bits alg (fed alg r bytes)
+divided bits alg r word next bytes fits small is next_is =
+    next_is
+    ∙ ap (λ it. updated bits alg it bytes) is
+    ∙ updated_is bits alg r bytes fits (all_taken alg.refin bytes small)
+
+-- ---- Sixteen bytes
+
+-- The code adds the entries from the left. `turned` is such an `f`.
+nested : (f : ℕ → ℕ)
+    → ((a b : ℕ) → f (bit_xor a b) ≡ bit_xor (f a) (f b))
+    → f 0 ≡ 0
+    → (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 : ℕ)
+    → f (bit_xor x0 (bit_xor x1 (bit_xor x2 (bit_xor x3 (bit_xor x4 (bit_xor x5 (bit_xor x6 (bit_xor x7
+        (bit_xor x8 (bit_xor x9 (bit_xor x10 (bit_xor x11 (bit_xor x12 (bit_xor x13 (bit_xor x14 (bit_xor
+        x15 0))))))))))))))))
+    ≡ bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor
+        (bit_xor (bit_xor (bit_xor (bit_xor (f x0) (f x1)) (f x2)) (f x3)) (f x4)) (f x5)) (f x6)) (f x7))
+        (f x8)) (f x9)) (f x10)) (f x11)) (f x12)) (f x13)) (f x14)) (f x15)
+nested f f-xor f-zero x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 =
+    simp (f-xor, f-zero, bit_xor_assoc, bit_xor-zero) refl
+
+-- A byte and the one that it meets, which `lead` gives in the byte's own order
+met : (refin : Bool) (bits p n byte x : ℕ)
+    → turned refin bits (after p n (turned refin 8 (bit_xor byte (turned refin 8 (x % 256)))))
+    ≡ turned refin bits (after p n (bit_xor (turned refin 8 byte) (x % 2 ^ 8)))
+met refin bits p n byte x =
+    ap (λ it. turned refin bits (after p n it))
+      (turned-xor refin 8 byte (turned refin 8 (x % 256))
+        ∙ ap (bit_xor (turned refin 8 byte)) (turned-turned refin 8 (x % 256) omega))
+
+pub sixteen : (refin : Bool) (bits p word b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 : ℕ)
+    → bits ≤ 128
+    → word < 2 ^ bits
+    → bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor
+        (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor (bit_xor
+          (turned refin bits (after p 128
+            (turned refin 8 (bit_xor b0 (turned refin 8 (turned refin bits word / 2 ^ (8 * 0) % 256))))))
+          (turned refin bits (after p 120
+            (turned refin 8 (bit_xor b1 (turned refin 8 (turned refin bits word / 2 ^ (8 * 1) % 256)))))))
+          (turned refin bits (after p 112
+            (turned refin 8 (bit_xor b2 (turned refin 8 (turned refin bits word / 2 ^ (8 * 2) % 256)))))))
+          (turned refin bits (after p 104
+            (turned refin 8 (bit_xor b3 (turned refin 8 (turned refin bits word / 2 ^ (8 * 3) % 256)))))))
+          (turned refin bits (after p 96
+            (turned refin 8 (bit_xor b4 (turned refin 8 (turned refin bits word / 2 ^ (8 * 4) % 256)))))))
+          (turned refin bits (after p 88
+            (turned refin 8 (bit_xor b5 (turned refin 8 (turned refin bits word / 2 ^ (8 * 5) % 256)))))))
+          (turned refin bits (after p 80
+            (turned refin 8 (bit_xor b6 (turned refin 8 (turned refin bits word / 2 ^ (8 * 6) % 256)))))))
+          (turned refin bits (after p 72
+            (turned refin 8 (bit_xor b7 (turned refin 8 (turned refin bits word / 2 ^ (8 * 7) % 256)))))))
+          (turned refin bits (after p 64
+            (turned refin 8 (bit_xor b8 (turned refin 8 (turned refin bits word / 2 ^ (8 * 8) % 256)))))))
+          (turned refin bits (after p 56
+            (turned refin 8 (bit_xor b9 (turned refin 8 (turned refin bits word / 2 ^ (8 * 9) % 256)))))))
+          (turned refin bits (after p 48
+            (turned refin 8 (bit_xor b10 (turned refin 8 (turned refin bits word / 2 ^ (8 * 10) % 256)))))))
+          (turned refin bits (after p 40
+            (turned refin 8 (bit_xor b11 (turned refin 8 (turned refin bits word / 2 ^ (8 * 11) % 256)))))))
+          (turned refin bits (after p 32
+            (turned refin 8 (bit_xor b12 (turned refin 8 (turned refin bits word / 2 ^ (8 * 12) % 256)))))))
+          (turned refin bits (after p 24
+            (turned refin 8 (bit_xor b13 (turned refin 8 (turned refin bits word / 2 ^ (8 * 13) % 256)))))))
+          (turned refin bits (after p 16
+            (turned refin 8 (bit_xor b14 (turned refin 8 (turned refin bits word / 2 ^ (8 * 14) % 256)))))))
+          (turned refin bits (after p 8
+            (turned refin 8 (bit_xor b15 (turned refin 8 (turned refin bits word / 2 ^ (8 * 15) % 256))))))
+    ≡ turned refin bits
+        (register p (turned refin bits word)
+          (map (turned refin 8)
+            (b0 ∷ b1 ∷ b2 ∷ b3 ∷ b4 ∷ b5 ∷ b6 ∷ b7 ∷ b8 ∷ b9
+              ∷ b10 ∷ b11 ∷ b12 ∷ b13 ∷ b14 ∷ b15 ∷ [])))
+unfolding slices
+sixteen refin bits p word b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 few small =
+    let c = turned refin bits word in
+    let bytes = map (turned refin 8)
+        (b0 ∷ b1 ∷ b2 ∷ b3 ∷ b4 ∷ b5 ∷ b6 ∷ b7 ∷ b8 ∷ b9
+              ∷ b10 ∷ b11 ∷ b12 ∷ b13 ∷ b14 ∷ b15 ∷ []) in
+    let whole : c / 2 ^ (8 * 0) ≡ c = omega in
+    ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor
+        (ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor
+        (ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor (ap₂ bit_xor
+        (ap₂ bit_xor (ap₂ bit_xor (met refin bits p 128 b0 (c / 2 ^ (8 * 0)))
+      (met refin bits p 120 b1 (c / 2 ^ (8 * 1))))
+      (met refin bits p 112 b2 (c / 2 ^ (8 * 2))))
+      (met refin bits p 104 b3 (c / 2 ^ (8 * 3))))
+      (met refin bits p 96 b4 (c / 2 ^ (8 * 4))))
+      (met refin bits p 88 b5 (c / 2 ^ (8 * 5))))
+      (met refin bits p 80 b6 (c / 2 ^ (8 * 6))))
+      (met refin bits p 72 b7 (c / 2 ^ (8 * 7))))
+      (met refin bits p 64 b8 (c / 2 ^ (8 * 8))))
+      (met refin bits p 56 b9 (c / 2 ^ (8 * 9))))
+      (met refin bits p 48 b10 (c / 2 ^ (8 * 10))))
+      (met refin bits p 40 b11 (c / 2 ^ (8 * 11))))
+      (met refin bits p 32 b12 (c / 2 ^ (8 * 12))))
+      (met refin bits p 24 b13 (c / 2 ^ (8 * 13))))
+      (met refin bits p 16 b14 (c / 2 ^ (8 * 14))))
+      (met refin bits p 8 b15 (c / 2 ^ (8 * 15)))
+    ∙ sym (ap (λ it. turned refin bits (register p it bytes)) (sym whole)
+        ∙ ap (turned refin bits) (in_slices p c 0 bytes (wider bits 128 c few (turned-lt refin bits word small)))
+        ∙ nested (turned refin bits) (turned-xor refin bits) (turned-zero refin bits)
+            _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _)
+
+register-lt : (refin : Bool) (bits p c : ℕ) (xs ys : List ℕ)
+    → 8 ≤ bits
+    → p < 2 ^ bits
+    → c < 2 ^ bits
+    → AreBytes (xs ++ ys)
+    → register p c (map (turned refin 8) xs) < 2 ^ bits
+unfolding register
+register-lt refin bits p c [] ys enough small_poly small bytes = small
+register-lt refin bits p c (x ∷ xs) ys enough small_poly small bytes =
+    register-lt refin bits p (after p 8 (bit_xor c (turned refin 8 x))) xs ys enough small_poly
+      (after-small p bits 8 _ small_poly
+        (bit_xor-lt-two-pow bits c _ small (turned8-lt refin bits x enough (bytes 0 x refl))))
+      λ i y at. bytes (suc i) y at
+
+map-append : (f : ℕ → ℕ) (xs ys : List ℕ) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (λ it. f x ∷ it) (map-append f xs ys)
+
+-- These bytes are taken, and the others are left.
+pub block_step : (refin : Bool) (bits p word next : ℕ) (xs others : List ℕ)
+    → 8 ≤ bits
+    → p < 2 ^ bits
+    → word < 2 ^ bits
+    → AreBytes (xs ++ others)
+    → next ≡ turned refin bits (register p (turned refin bits word) (map (turned refin 8) xs))
+    → (next < 2 ^ bits)
+    × (register p (turned refin bits next) (map (turned refin 8) others)
+      ≡ register p (turned refin bits word) (map (turned refin 8) (xs ++ others)))
+block_step refin bits p word next xs others enough small_poly small bytes is =
+    let less = register-lt refin bits p (turned refin bits word) xs others enough small_poly
+        (turned-lt refin bits word small) bytes in
+    (rw is (turned-lt refin bits _ less),
+      ap (λ it. register p it (map (turned refin 8) others))
+        (ap (turned refin bits) is ∙ turned-turned refin bits _ less)
+      ∙ sym (ap (register p (turned refin bits word)) (map-append (turned refin 8) xs others)
+          ∙ register-append p _ (map (turned refin 8) xs) (map (turned refin 8) others)))

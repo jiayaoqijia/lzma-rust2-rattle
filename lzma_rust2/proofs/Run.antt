@@ -1,0 +1,127 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One step of a run of symbols, in each of its ends.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, inl, inr, ◌⊎◌, take, drop, refl
+from native.Bool use eqb-eq-true_iff, eqb-eq-false_iff, ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff
+from native.List use elements, ext_get_or, get_or, lengths, set
+from std.Path use ap, sym, ◌∙◌
+from Rattle.lzma_rust2.types use Error, Eof, Data, Limit
+from RattleGenerated.Prelude use Result, Ok, Err
+from Rattle.lzma_rust2.specs use fin, got, ran, Coder, Lz, Sym, Run, ok, marked, far, long, cut, run, symbol, prev_of, mb_of, grow
+from Rattle.lzma_rust2.crate.proofs.Copy use length-grow
+
+pub run-lit : (inp : List ℕ) (ws dict f want : ℕ) (s : Coder) (z : Lz) (h : List ℕ) (y : Sym)
+  → 0 < want → s.3 ≡ false → symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) ≡ y → y.0 ≡ 0
+  → run inp ws dict (suc f) want s z h ≡ run inp ws dict f (want - 1) y.2 y.3 (h ++ [ y.1 ])
+run-lit inp ws dict f want s z h y a np e c =
+    let w0 : eqb want 0 ≡ false = (eqb-eq-false_iff want 0).1 (λ q. omega (a, q)) in
+    rw (w0, e, np, c) refl
+
+pub run-match : (inp : List ℕ) (ws dict f want : ℕ) (s : Coder) (z : Lz) (h : List ℕ) (y : Sym)
+  → 0 < want → s.3 ≡ false → symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) ≡ y → y.0 ≡ 1
+  → y.3.r0 < length h - ws → y.3.r0 < dict → y.1 ≤ want
+  → run inp ws dict (suc f) want s z h ≡ run inp ws dict f (want - y.1) y.2 y.3 (grow h (y.3.r0 + 1) y.1)
+run-match inp ws dict f want s z h y a np e c t1 t2 t3 =
+    let w0 : eqb want 0 ≡ false = (eqb-eq-false_iff want 0).1 (λ q. omega (a, q)) in
+    let u1 : ltb y.3.r0 (length h - ws) ≡ true = (ltb-eq-true_iff y.3.r0 (length h - ws)).1 t1 in
+    let u2 : ltb y.3.r0 dict ≡ true = (ltb-eq-true_iff y.3.r0 dict).1 t2 in
+    let u3 : leb y.1 want ≡ true = (leb-eq-true_iff y.1 want).1 t3 in
+    rw (w0, e, np, c, u1, u2, u3) refl
+
+pub run-far : (inp : List ℕ) (ws dict f want : ℕ) (s : Coder) (z : Lz) (h : List ℕ) (y : Sym)
+  → 0 < want → s.3 ≡ false → symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) ≡ y → y.0 ≡ 1
+  → (ltb y.3.r0 (length h - ws) && ltb y.3.r0 dict) ≡ false
+  → run inp ws dict (suc f) want s z h ≡ far
+run-far inp ws dict f want s z h y a np e c u =
+    let w0 : eqb want 0 ≡ false = (eqb-eq-false_iff want 0).1 (λ q. omega (a, q)) in
+    rw (w0, e, np, c, u) refl
+
+pub run-long : (inp : List ℕ) (ws dict f want : ℕ) (s : Coder) (z : Lz) (h : List ℕ) (y : Sym)
+  → 0 < want → s.3 ≡ false → symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) ≡ y → y.0 ≡ 1
+  → y.3.r0 < length h - ws → y.3.r0 < dict → want < y.1
+  → run inp ws dict (suc f) want s z h ≡ long
+run-long inp ws dict f want s z h y a np e c t1 t2 t3 =
+    let w0 : eqb want 0 ≡ false = (eqb-eq-false_iff want 0).1 (λ q. omega (a, q)) in
+    let u1 : ltb y.3.r0 (length h - ws) ≡ true = (ltb-eq-true_iff y.3.r0 (length h - ws)).1 t1 in
+    let u2 : ltb y.3.r0 dict ≡ true = (ltb-eq-true_iff y.3.r0 dict).1 t2 in
+    let u3 : leb y.1 want ≡ false = (leb-eq-false_iff y.1 want).1 t3 in
+    rw (w0, e, np, c, u1, u2, u3) refl
+
+pub run-cut : (inp : List ℕ) (ws dict f want : ℕ) (s : Coder) (z : Lz) (h : List ℕ)
+  → 0 < want → s.3 ≡ true → run inp ws dict (suc f) want s z h ≡ cut
+run-cut inp ws dict f want s z h a p =
+    let w0 : eqb want 0 ≡ false = (eqb-eq-false_iff want 0).1 (λ q. omega (a, q)) in
+    rw (w0, p) refl
+
+pub run-mark : (inp : List ℕ) (ws dict f want : ℕ) (s : Coder) (z : Lz) (h : List ℕ) (y : Sym)
+  → 0 < want → s.3 ≡ false → symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) ≡ y → y.0 ≢ 0 → y.0 ≢ 1
+  → run inp ws dict (suc f) want s z h ≡ marked y.2 y.3 h
+run-mark inp ws dict f want s z h y a np e c0 c1 =
+    let w0 : eqb want 0 ≡ false = (eqb-eq-false_iff want 0).1 (λ q. omega (a, q)) in
+    let v0 : eqb y.0 0 ≡ false = (eqb-eq-false_iff y.0 0).1 c0 in
+    let v1 : eqb y.0 1 ≡ false = (eqb-eq-false_iff y.0 1).1 c1 in
+    rw (w0, e, np, v0, v1) refl
+
+pub run-done : (inp : List ℕ) (ws dict f : ℕ) (s : Coder) (z : Lz) (h : List ℕ) → run inp ws dict f 0 s z h ≡ ok s z h
+run-done inp ws dict zero s z h = refl
+run-done inp ws dict (suc f) s z h = refl
+
+-- The bytes before place `d + 1` after a byte is written at place `d`.
+pub take-set : (o : List ℕ) (d v : ℕ) → d < length o → take (d + 1) (set o d v) ≡ take d o ++ [ v ]
+take-set o d v lt = ext_get_or 0 _ _ (grind (lengths, lt)) (λ i li. grind (elements, lengths, lt, li))
+
+-- The bytes before the end of a match, after it is copied.
+pub take-grow : (o : List ℕ) (d off l : ℕ) → d + l ≤ length o
+  → take (d + l) (grow (take d o) off l ++ drop (d + l) o) ≡ grow (take d o) off l
+take-grow o d off l le =
+    let g : length (grow (take d o) off l) ≡ d + l = length-grow (take d o) off l ∙ grind (lengths, le) in
+    ext_get_or 0 _ _ (grind (lengths, g)) (λ i li. grind (elements, lengths, g, li))
+
+-- The byte before the next one, and the byte at the first repeat distance, as the code reads them.
+pub prev-fact : (o : List ℕ) (ws d p : ℕ) → d ≤ length o
+  → ((ws < d) × (get_or o (d - 1) 0 ≡ p)) ⊎ ((d ≤ ws) × (p ≡ 0)) → p ≡ prev_of (take d o) ws
+prev-fact o ws d p le c = elim c [
+  | inl w ↦
+      let t : ltb ws (length (take d o)) ≡ true = (ltb-eq-true_iff ws (length (take d o))).1 (grind (lengths, le, w.0)) in
+      rw t (sym w.1 ∙ grind (elements, lengths, le, w.0))
+  | inr w ↦
+      let t : ltb ws (length (take d o)) ≡ false = (ltb-eq-false_iff ws (length (take d o))).1 (grind (lengths, le, w.0)) in
+      rw t w.1
+  ]
+
+pub mb-fact : (o : List ℕ) (r d p : ℕ) → d ≤ length o
+  → ((r < d) × (get_or o (d - 1 - r) 0 ≡ p)) ⊎ ((d ≤ r) × (p ≡ 0)) → p ≡ mb_of (take d o) r
+mb-fact o r d p le c = elim c [
+  | inl w ↦
+      let t : ltb r (length (take d o)) ≡ true = (ltb-eq-true_iff r (length (take d o))).1 (grind (lengths, le, w.0)) in
+      rw t (sym w.1 ∙ grind (elements, lengths, le, w.0))
+  | inr w ↦
+      let t : ltb r (length (take d o)) ≡ false = (ltb-eq-false_iff r (length (take d o))).1 (grind (lengths, le, w.0)) in
+      rw t w.1
+  ]
+
+
+-- The end of a stream after a run that gave 0: only a run that stopped with the bytes wanted gives it.
+pub fin-of-ok : (inp : List ℕ) (ws : ℕ) (known : Bool) (st : ℕ) (s0 : Coder) (z0 : Lz) (h0 : List ℕ)
+    (r : Result (ℕ × ℕ) Error) (o : List ℕ) → st ≡ 0
+  → got (fin inp ws known (ok s0 z0 h0)) r o
+  → (R : Run) → ran R st s0 z0 h0 → got (fin inp ws known R) r o
+fin-of-ok inp ws known st s0 z0 h0 r o e g (ok s z h) hr = rw (← hr.1, ← hr.2, ← hr.3) g
+fin-of-ok inp ws known st s0 z0 h0 r o e g (marked s z h) hr = absurd (omega (e, hr.0))
+fin-of-ok inp ws known st s0 z0 h0 r o e g far hr = absurd (omega (e, hr))
+fin-of-ok inp ws known st s0 z0 h0 r o e g long hr = absurd (omega (e, hr))
+fin-of-ok inp ws known st s0 z0 h0 r o e g cut hr = absurd (omega (e, hr))
+
+-- With the bytes wanted out and the stream not yet ended there, the next symbol has to be the end marker.
+pub fin-ok-y : (inp : List ℕ) (ws : ℕ) (known : Bool) (s : Coder) (z : Lz) (h : List ℕ) (y : Sym)
+  → s.3 ≡ false → (known && eqb s.1 0) ≡ false
+  → symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) ≡ y
+  → fin inp ws known (ok s z h)
+    ≡ cond (eqb y.0 2) (cond y.2.3 (Err Eof) (cond (eqb y.2.1 0) (Ok (h, y.2.2)) (Err Data)))
+        (cond known (Err Data) (Err Limit))
+fin-ok-y inp ws known s z h y np kf e = rw (e, np, kf) refl

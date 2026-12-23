@@ -1,0 +1,110 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the entries of the tables are, and how a table is filled.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.crc.crate.proofs.Words use reflected-small, stepped, turned8-lt, turned-zero
+from Rattle.crc.specs use Parameters
+from Rattle.crc.specs.Internal use after, entry, reflected, turned
+from Rattle.crc.specs.Lemmas.Bits use turned-lt, turned-turned
+from Rattle.crc.specs.Lemmas.Register use after-add, after-small
+from native.Bits use bit_xor-zero, zero-bit_xor
+from native.List use get_elem?, length, length-set, replicate, set
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- To fill a table
+
+-- The places below `next` are right after place `i` is written.
+pub one_more : {W : Type 0} (Right : ℕ → W → Type 0) (list : List W) (i next : ℕ) (new : W)
+    → ((at : ℕ) (word : W) → at < i → get_elem? list at ≡ some word → Right at word)
+    → next ≡ i + 1
+    → Right i new
+    → (at : ℕ) (word : W) → at < next → get_elem? (set list i new) at ≡ some word → Right at word
+one_more Right list i next new before is right at word below found =
+    let cases : (at < i) ⊎ (at ≡ i) = omega in
+    elim cases [
+      inl less ↦ before at word less (sym (at_set_other list i at new omega) ∙ found)
+    | inr same ↦ written same
+    ]
+  where
+    get : {W : Type 0} (a b : W) → some a ≡ some b → a ≡ b
+    get a b same = cc
+    longer : {W : Type 0} (list : List W) (i at : ℕ) (new word : W)
+        → get_elem? (set list i new) at ≡ some word
+        → at < length list
+    longer list i at new word found = rw (sym (length-set list i new)) (at_bound (set list i new) at found)
+    written : at ≡ i → Right at word
+    written same =
+        let found_here : get_elem? (set list i new) i ≡ some word =
+            subst (λ k. get_elem? (set list i new) k ≡ some word) same found in
+        let is_new : new ≡ word =
+          get new word (sym (at_set_same list i new (longer list i i new word found_here)) ∙ found_here) in
+        subst (λ k. Right k word) (sym same) (subst (Right i) is_new right)
+
+pub replicated : {W : Type 0} (n : ℕ) (a word : W) (i : ℕ)
+    → get_elem? (replicate n a) i ≡ some word → a ≡ word
+unfolding replicate
+replicated zero a word i found = absurd (grind only found)
+replicated (suc n) a word zero found = cc
+replicated (suc n) a word (suc i) found = replicated n a word i found
+
+-- ---- The entries
+
+-- The code has the generator in the word's order.
+pub entry_is : (bits : ℕ) (alg : Parameters) (p byte word : ℕ)
+    → alg.width ≤ bits
+    → p ≡ turned alg.refin bits (reflected alg)
+    → word ≡ turned alg.refin bits (after (turned alg.refin bits p) 8 (turned alg.refin 8 byte))
+    → word ≡ entry bits alg 0 byte
+entry_is bits alg p byte word fits is word_is =
+    word_is
+    ∙ ap (λ it. turned alg.refin bits (after it 8 (turned alg.refin 8 byte)))
+        (ap (turned alg.refin bits) is ∙ turned-turned alg.refin bits _ (reflected-small alg bits fits))
+
+pub entry-lt : (bits : ℕ) (alg : Parameters) (lane byte word : ℕ)
+    → 8 ≤ bits
+    → alg.width ≤ bits
+    → byte < 2 ^ 8
+    → word ≡ entry bits alg lane byte
+    → word < 2 ^ bits
+entry-lt bits alg lane byte word enough fits small is =
+    rw is (turned-lt alg.refin bits _
+      (after-small _ bits (8 * (lane + 1)) _ (reflected-small alg bits fits)
+        (turned8-lt alg.refin bits byte enough small)))
+
+-- With one more byte of 0 after it: `lead` is taken off, and its own entry is added.
+pub entry_next : (bits : ℕ) (alg : Parameters) (lane byte word lead rest first next : ℕ)
+    → 8 ≤ bits
+    → alg.width ≤ bits
+    → byte < 2 ^ 8
+    → word ≡ entry bits alg lane byte
+    → lead ≡ turned alg.refin 8 (turned alg.refin bits word / 2 ^ (8 * 0) % 256)
+    → rest ≡ turned alg.refin bits (turned alg.refin bits word / 2 ^ 8)
+    → first ≡ entry bits alg 0 lead
+    → next ≡ bit_xor first rest
+    → next ≡ entry bits alg (lane + 1) byte
+entry_next bits alg lane byte word lead rest first next enough fits small is lead_is rest_is first_is next_is =
+    let p = reflected alg in
+    let refin = alg.refin in
+    let small_poly = reflected-small alg bits fits in
+    let before = after p (8 * (lane + 1)) (turned refin 8 byte) in
+    let small_before : before < 2 ^ bits =
+      after-small p bits _ _ small_poly (turned8-lt refin bits byte enough small) in
+    let same : 8 * (lane + 1) + 8 ≡ 8 * (lane + 1 + 1) = omega in
+    next_is
+    ∙ ap₂ bit_xor
+        (first_is ∙ ap (λ it. turned refin bits (after p 8 (turned refin 8 it))) (lead_is ∙ sym (zero-bit_xor _)))
+        rest_is
+    ∙ stepped refin bits p word 0 enough small_poly (entry-lt bits alg lane byte word enough fits small is) omega
+    ∙ ap (λ it. turned refin bits (after p 8 it))
+        (ap (bit_xor (turned refin bits word)) (turned-zero refin 8)
+          ∙ bit_xor-zero _
+          ∙ ap (turned refin bits) is
+          ∙ turned-turned refin bits before small_before)
+    ∙ ap (turned refin bits) (sym (after-add p (8 * (lane + 1)) 8 _)
+        ∙ ap (λ k. after p k (turned refin 8 byte)) same)

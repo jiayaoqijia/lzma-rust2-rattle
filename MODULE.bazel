@@ -1,0 +1,13 @@
+"""LZMA, LZMA2 and XZ decoding, as in the Rust crate lzma-rust2, in Rattle, with proofs.
+
+Rattle has no package manager, so this module finds Rattle by path: clone
+https://github.com/anthropics/rattle beside this repository, or change the path below.
+"""
+
+module(name = "lzma_rust2_rattle")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

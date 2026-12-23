@@ -1,0 +1,123 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One chunk of an LZMA2 stream, in each of its ends.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, inl, inr, ◌⊎◌, take, drop, refl, Result, Ok, Err
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-true_iff, ltb-eq-false_iff
+from native.List use get_or, drop-nil, lengths, take-append, take-append_of_le, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+from Rattle.lzma_rust2.types use Error, Eof, Data, Limit
+from Rattle.lzma_rust2.specs use at, vi_go, idx_one, idx_go, Hdr, Lz, lz2, hdr_of, lchunk, renew, one, next_at, next_np, chunk_got
+
+pub fuel-eq : (f : ℕ) → suc f - 1 ≡ f
+fuel-eq f = omega
+
+pub lz2-err : (inp : List ℕ) (dict f at ws : ℕ) (nr np : Bool) (z : Lz) (h : List ℕ) (lim : ℕ) (e : Error)
+  → 1 ≤ f → hdr_of inp at nr np ≡ Err e → lz2 inp dict f at ws nr np z h lim ≡ Err e
+lz2-err inp dict zero at ws nr np z h lim e l H = absurd omega
+lz2-err inp dict (suc f) at ws nr np z h lim e l H = rw H refl
+
+pub lz2-end : (inp : List ℕ) (dict f at ws : ℕ) (nr np : Bool) (z : Lz) (h : List ℕ) (lim : ℕ) (k : Hdr)
+  → 1 ≤ f → hdr_of inp at nr np ≡ Ok k → k.kind ≡ 0 → lz2 inp dict f at ws nr np z h lim ≡ Ok (h, at + 1)
+lz2-end inp dict zero at ws nr np z h lim k l H e = absurd omega
+lz2-end inp dict (suc f) at ws nr np z h lim k l H e = rw (H, e) refl
+
+pub lz2-limit : (inp : List ℕ) (dict f at ws : ℕ) (nr np : Bool) (z : Lz) (h : List ℕ) (lim : ℕ) (k : Hdr)
+  → 1 ≤ f → hdr_of inp at nr np ≡ Ok k → k.kind ≢ 0 → lim < length h + k.u
+  → lz2 inp dict f at ws nr np z h lim ≡ Err Limit
+lz2-limit inp dict zero at ws nr np z h lim k l0 H e l = absurd omega
+lz2-limit inp dict (suc f) at ws nr np z h lim k l0 H e l =
+    let e0 : eqb k.kind 0 ≡ false = (eqb-eq-false_iff k.kind 0).1 e in
+    let l1 : ltb lim (length h + k.u) ≡ true = (ltb-eq-true_iff lim (length h + k.u)).1 l in
+    rw (H, e0, l1) refl
+
+pub lz2-one-err : (inp : List ℕ) (dict f at ws : ℕ) (nr np : Bool) (z : Lz) (h : List ℕ) (lim : ℕ) (k : Hdr) (e : Error)
+  → 1 ≤ f → hdr_of inp at nr np ≡ Ok k → k.kind ≢ 0 → length h + k.u ≤ lim
+  → one inp dict k (cond k.reset (length h) ws) z h ≡ Err e
+  → lz2 inp dict f at ws nr np z h lim ≡ Err e
+lz2-one-err inp dict zero at ws nr np z h lim k e l0 H e0 l C = absurd omega
+lz2-one-err inp dict (suc f) at ws nr np z h lim k e l0 H e0 l C =
+    let v0 : eqb k.kind 0 ≡ false = (eqb-eq-false_iff k.kind 0).1 e0 in
+    let l1 : ltb lim (length h + k.u) ≡ false = (ltb-eq-false_iff lim (length h + k.u)).1 l in
+    rw (H, v0, l1, C) refl
+
+pub lz2-one-ok : (inp : List ℕ) (dict f at ws : ℕ) (nr np : Bool) (z : Lz) (h : List ℕ) (lim : ℕ) (k : Hdr) (p : Lz × List ℕ)
+  → 1 ≤ f → hdr_of inp at nr np ≡ Ok k → k.kind ≢ 0 → length h + k.u ≤ lim
+  → one inp dict k (cond k.reset (length h) ws) z h ≡ Ok p
+  → lz2 inp dict f at ws nr np z h lim
+    ≡ lz2 inp dict (f - 1) (next_at k) (cond k.reset (length h) ws) false (next_np k np) p.0 p.1 lim
+lz2-one-ok inp dict zero at ws nr np z h lim k p l0 H e0 l C = absurd omega
+lz2-one-ok inp dict (suc f) at ws nr np z h lim k p l0 H e0 l C =
+    let v0 : eqb k.kind 0 ≡ false = (eqb-eq-false_iff k.kind 0).1 e0 in
+    let l1 : ltb lim (length h + k.u) ≡ false = (ltb-eq-false_iff lim (length h + k.u)).1 l in
+    rw (H, v0, l1, C, fuel-eq f) refl
+
+-- What `chunk_got` says of the result of the code.
+pub cg-ok : (r : Result (Lz × List ℕ) Error) (n : ℕ) (z : Lz) (o : List ℕ) → chunk_got r (Ok n) z o
+  → (p : Lz × List ℕ) × (r ≡ Ok p) × (z ≡ p.0) × (take n o ≡ p.1) × (n ≤ length o)
+cg-ok (Ok p) n z o g = (p, refl, g.0, g.1, g.2)
+cg-ok (Err e) n z o g = absurd g
+
+pub cg-err : (r : Result (Lz × List ℕ) Error) (e : Error) (z : Lz) (o : List ℕ) → chunk_got r (Err e) z o → r ≡ Err e
+cg-err (Ok p) e z o g = absurd g
+cg-err (Err e2) e z o g = ap Err (sym g)
+
+pub lz2-cong : (inp : List ℕ) (dict f a a2 w w2 : ℕ) (nr np np2 : Bool) (z z2 : Lz) (h h2 : List ℕ) (lim : ℕ)
+  → a ≡ a2 → w ≡ w2 → np ≡ np2 → z ≡ z2 → h ≡ h2
+  → lz2 inp dict f a w nr np z h lim ≡ lz2 inp dict f a2 w2 nr np2 z2 h2 lim
+lz2-cong inp dict f a a2 w w2 nr np np2 z z2 h h2 lim A W N Z H = rw (A, W, N, Z, H) refl
+
+pub one-raw : (inp : List ℕ) (dict : ℕ) (k : Hdr) (ws : ℕ) (z : Lz) (h : List ℕ) → k.kind ≡ 1
+  → one inp dict k ws z h ≡ Ok (z, h ++ take k.u (drop k.start inp))
+one-raw inp dict k ws z h e = rw ((eqb-eq-true_iff k.kind 1).1 e) refl
+
+pub one-lz : (inp : List ℕ) (dict : ℕ) (k : Hdr) (ws : ℕ) (z : Lz) (h : List ℕ) → k.kind ≢ 1
+  → one inp dict k ws z h ≡ lchunk (take k.c (drop k.start inp)) ws dict (renew z k) h k.u
+one-lz inp dict k ws z h e = rw ((eqb-eq-false_iff k.kind 1).1 e) refl
+
+pub take-put : (a b c : List ℕ) (n : ℕ) → n ≡ length a + length b → take n (a ++ b ++ c) ≡ a ++ b
+take-put a b c n e =
+    let la : length (a ++ b) ≡ n = grind (lengths, e) in
+    take-append_of_le n (a ++ b) c (omega (la)) ∙ take_of_length-le (a ++ b) {i = n} (omega (la))
+
+-- ---- Lists and the .xz Index
+
+pub drop-cons : (l : List ℕ) (k : ℕ) → k < length l → drop k l ≡ get_or l k 0 ∷ drop (suc k) l
+drop-cons [] k h = absurd omega
+drop-cons (x ∷ xs) zero h = refl
+drop-cons (x ∷ xs) (suc k) h = drop-cons xs k (omega)
+
+pub drop-all : (l : List ℕ) (k : ℕ) → length l ≤ k → drop k l ≡ []
+drop-all [] k h = drop-nil k
+drop-all (x ∷ xs) zero h = absurd omega
+drop-all (x ∷ xs) (suc k) h = drop-all xs k (omega)
+
+pub idx-step-err : (inp : List ℕ) (q k : ℕ) (ups uns : List ℕ) (e : Error) → k < length ups → length ups ≡ length uns
+  → idx_one inp q (get_or ups k 0) (get_or uns k 0) ≡ Err e → idx_go inp q (drop k ups) (drop k uns) ≡ Err e
+idx-step-err inp q k ups uns e l n E =
+    rw (drop-cons ups k l, drop-cons uns k (omega), E) refl
+
+pub idx-step-ok : (inp : List ℕ) (q k : ℕ) (ups uns : List ℕ) (r : ℕ) → k < length ups → length ups ≡ length uns
+  → idx_one inp q (get_or ups k 0) (get_or uns k 0) ≡ Ok r
+  → idx_go inp q (drop k ups) (drop k uns) ≡ idx_go inp r (drop (suc k) ups) (drop (suc k) uns)
+idx-step-ok inp q k ups uns r l n E =
+    rw (drop-cons ups k l, drop-cons uns k (omega), E) refl
+
+pub idx-done : (inp : List ℕ) (q k : ℕ) (ups uns : List ℕ) → length ups ≤ k
+  → idx_go inp q (drop k ups) (drop k uns) ≡ Ok q
+idx-done inp q k ups uns l = rw (drop-all ups k l) refl
+
+-- ---- Varints
+
+pub vi-step : (inp : List ℕ) (j n acc f : ℕ) → j < length inp → 128 ≤ at inp j
+  → vi_go inp j n acc (suc f) ≡ vi_go inp (j + 1) (n + 1) (acc + (at inp j - 128) * 2 ^ (7 * n)) f
+vi-step inp j n acc f l b =
+    rw ((ltb-eq-true_iff j (length inp)).1 l, (ltb-eq-false_iff (at inp j) 128).1 b) refl
+
+pub vi-cong : (inp : List ℕ) (j j2 n n2 a a2 f f2 : ℕ) → j ≡ j2 → n ≡ n2 → a ≡ a2 → f ≡ f2
+  → vi_go inp j n a f ≡ vi_go inp j2 n2 a2 f2
+vi-cong inp j j2 n n2 a a2 f f2 J N A F = rw (J, N, A, F) refl

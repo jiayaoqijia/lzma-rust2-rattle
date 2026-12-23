@@ -1,0 +1,139 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The register that `Internal.antt` shifts: it is linear, and may be shifted by many bytes at once.
+-- The first part is adapted from crc32fast-rattle, which has it for one polynomial.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.crc.specs.Internal use after, register, shifted
+from native.Bits use
+    bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, digit_laws, eq_of_test_bit-eq, test_bit,
+    test_bit_of_lt-two-pow, two-pow-pos
+from native.List use length
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- What the register does to a sum, it does to both parts
+
+pub shifted-xor : (p a b : ℕ) → shifted p (bit_xor a b) ≡ bit_xor (shifted p a) (shifted p b)
+unfolding shifted
+shifted-xor p a b = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+pub after-xor : (p n a b : ℕ) → after p n (bit_xor a b) ≡ bit_xor (after p n a) (after p n b)
+unfolding after
+after-xor p zero a b = refl
+after-xor p (suc n) a b = rw (shifted-xor p a b) (after-xor p n (shifted p a) (shifted p b))
+
+pub after-add : (p m n crc : ℕ) → after p (m + n) crc ≡ after p n (after p m crc)
+unfolding after
+after-add p zero n crc = let same : zero + n ≡ n = omega in ap (λ k. after p k crc) same
+after-add p (suc m) n crc =
+    let same : suc m + n ≡ suc (m + n) = omega in
+    ap (λ k. after p k crc) same ∙ after-add p m n (shifted p crc)
+
+pub shifted-double : (p k x : ℕ) → shifted p (x * 2 ^ suc k) ≡ x * 2 ^ k
+unfolding shifted
+shifted-double p k x = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+-- Bits that are 0 fall out, and nothing else happens.
+pub after-high : (p n x : ℕ) → after p n (x * 2 ^ n) ≡ x
+unfolding after
+after-high p zero x = omega
+after-high p (suc n) x = rw (shifted-double p n x) (after-high p n x)
+
+pub shifted-small : (p w crc : ℕ) → p < 2 ^ w → crc < 2 ^ w → shifted p crc < 2 ^ w
+unfolding shifted
+shifted-small p w crc small_poly small =
+    bit_xor-lt-two-pow w _ _ omega (bounded (test_bit crc 0))
+  where
+    bounded : (b : _) → cond b p 0 < 2 ^ w
+    bounded true = small_poly
+    bounded false = two-pow-pos w
+
+pub after-small : (p w n crc : ℕ) → p < 2 ^ w → crc < 2 ^ w → after p n crc < 2 ^ w
+unfolding after
+after-small p w zero crc small_poly small = small
+after-small p w (suc n) crc small_poly small =
+    after-small p w n (shifted p crc) small_poly (shifted-small p w crc small_poly small)
+
+-- ---- Bytes
+
+-- A byte only meets the low bits. The others move down.
+pub one_byte : (p crc byte : ℕ)
+    → after p 8 (bit_xor crc byte) ≡ bit_xor (after p 8 (bit_xor byte (crc % 2 ^ 8))) (crc / 2 ^ 8)
+one_byte p crc byte =
+    ap (after p 8) parts
+    ∙ after-xor p 8 (bit_xor byte (crc % 2 ^ 8)) (crc / 2 ^ 8 * 2 ^ 8)
+    ∙ ap (bit_xor (after p 8 (bit_xor byte (crc % 2 ^ 8)))) (after-high p 8 (crc / 2 ^ 8))
+  where
+    parts : bit_xor crc byte ≡ bit_xor (bit_xor byte (crc % 2 ^ 8)) (crc / 2 ^ 8 * 2 ^ 8)
+    parts = eq_of_test_bit-eq _ _ λ i. simp digit_laws (grind digit_laws)
+
+pub register-append : (p crc : ℕ) (xs ys : List ℕ)
+    → register p crc (xs ++ ys) ≡ register p (register p crc xs) ys
+unfolding register
+register-append p crc [] ys = refl
+register-append p crc (x ∷ xs) ys = register-append p (after p 8 (bit_xor crc x)) xs ys
+
+-- A register that is a sum
+pub register-xor : (p a b : ℕ) (xs : List ℕ)
+    → register p (bit_xor a b) xs ≡ bit_xor (after p (8 * length xs) a) (register p b xs)
+unfolding register after
+register-xor p a b [] = refl
+register-xor p a b (x ∷ xs) =
+    let more : 8 + 8 * length xs ≡ 8 * suc (length xs) = omega in
+    ap (λ it. register p it xs)
+      (ap (after p 8) (bit_xor_assoc a b x) ∙ after-xor p 8 a (bit_xor b x))
+    ∙ register-xor p (after p 8 a) (after p 8 (bit_xor b x)) xs
+    ∙ ap (λ it. bit_xor it (register p (after p 8 (bit_xor b x)) xs))
+        (sym (after-add p 8 (8 * length xs) a) ∙ ap (λ k. after p k a) more)
+
+-- All the bytes at once. The first one is the lowest.
+unfoldable pub packed : List ℕ → ℕ
+packed [] = 0
+packed (x ∷ xs) = bit_xor x (packed xs * 2 ^ 8)
+
+pub at_once : (p crc : ℕ) (xs : List ℕ) → register p crc xs ≡ after p (8 * length xs) (bit_xor crc (packed xs))
+unfolding register after packed
+at_once p crc [] = sym (bit_xor-zero crc)
+at_once p crc (x ∷ xs) =
+    let more : 8 * suc (length xs) ≡ 8 + 8 * length xs = omega in
+    at_once p (after p 8 (bit_xor crc x)) xs
+    ∙ sym (ap (λ k. after p k (bit_xor crc (bit_xor x (packed xs * 2 ^ 8)))) more
+        ∙ after-add p 8 (8 * length xs) (bit_xor crc (bit_xor x (packed xs * 2 ^ 8)))
+        ∙ ap (after p (8 * length xs))
+            (ap (after p 8) (sym (bit_xor_assoc crc x (packed xs * 2 ^ 8)))
+              ∙ after-xor p 8 (bit_xor crc x) (packed xs * 2 ^ 8)
+              ∙ ap (bit_xor (after p 8 (bit_xor crc x))) (after-high p 8 (packed xs))))
+
+lower : (crc place : ℕ) → crc / 2 ^ (8 * place) / 2 ^ 8 ≡ crc / 2 ^ (8 * suc place)
+lower crc place = eq_of_test_bit-eq _ _ λ i. simp digit_laws (ap (test_bit crc) omega)
+
+none_left : (crc k : ℕ) → crc < 2 ^ k → crc / 2 ^ k ≡ 0
+none_left crc k small = eq_of_test_bit-eq _ _ λ i. simp digit_laws (test_bit_of_lt-two-pow k crc (k + i) small omega)
+
+-- Each byte from its own place, with the byte of the register that it meets. This is what slicing computes.
+unfoldable pub slices : (p crc place : ℕ) → List ℕ → ℕ
+slices p crc place [] = 0
+slices p crc place (x ∷ xs) =
+    bit_xor (after p (8 * suc (length xs)) (bit_xor x (crc / 2 ^ (8 * place) % 2 ^ 8)))
+      (slices p crc (suc place) xs)
+
+pub in_slices : (p crc place : ℕ) (xs : List ℕ)
+    → crc < 2 ^ (8 * (place + length xs))
+    → register p (crc / 2 ^ (8 * place)) xs ≡ slices p crc place xs
+unfolding register after slices
+in_slices p crc place [] small =
+    let same : 8 * (place + 0) ≡ 8 * place = omega in
+    none_left crc (8 * place) (rw (sym (ap (λ k. 2 ^ k) same)) small)
+in_slices p crc place (x ∷ xs) small =
+    let next : crc / 2 ^ (8 * place) / 2 ^ 8 ≡ crc / 2 ^ (8 * suc place) = lower crc place in
+    let same : 8 * (place + suc (length xs)) ≡ 8 * (suc place + length xs) = omega in
+    let more : 8 + 8 * length xs ≡ 8 * suc (length xs) = omega in
+    let low = bit_xor x (crc / 2 ^ (8 * place) % 2 ^ 8) in
+    ap (λ it. register p it xs) (one_byte p (crc / 2 ^ (8 * place)) x)
+    ∙ register-xor p (after p 8 low) (crc / 2 ^ (8 * place) / 2 ^ 8) xs
+    ∙ ap₂ bit_xor
+        (sym (after-add p 8 (8 * length xs) low) ∙ ap (λ k. after p k low) more)
+        (ap (λ it. register p it xs) next ∙ in_slices p crc (suc place) xs (rw (sym (ap (λ k. 2 ^ k) same)) small))

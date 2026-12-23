@@ -1,0 +1,15 @@
+{
+  "name": "lzma-rust2-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use lzma-rust2-rattle, a proved LZMA, LZMA2 and XZ decoder for Rattle with the interface of the Rust crate lzma-rust2: decode_lzma, decode_lzma2, decode_xz and LzmaReader, Lzma2Reader and XzReader over a slice, with the CRC-32, CRC-64 and SHA-256 checks of .xz. Use when Rattle code has to decompress .xz, .lzma or raw LZMA2 data from any source without panics or overflows, or a proof has to bound the output or rely on a piece of the format.",
+  "plugins": [
+    {
+      "name": "lzma-rust2-rattle",
+      "source": "./",
+      "description": "Use lzma-rust2-rattle, a proved LZMA, LZMA2 and XZ decoder for Rattle with the interface of the Rust crate lzma-rust2: decode_lzma, decode_lzma2, decode_xz and LzmaReader, Lzma2Reader and XzReader over a slice, with the CRC-32, CRC-64 and SHA-256 checks of .xz. Use when Rattle code has to decompress .xz, .lzma or raw LZMA2 data from any source without panics or overflows, or a proof has to bound the output or rely on a piece of the format."
+    }
+  ]
+}

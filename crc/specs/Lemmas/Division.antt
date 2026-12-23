@@ -1,0 +1,170 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `remainder` is the remainder of a division of polynomials, and a register that is shifted bit by bit computes it.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from Rattle.crc.specs.Crc use Parameters, byte_in, fed, generator, message, remainder, reversed
+from Rattle.crc.specs.Internal use after, register, shifted
+from Rattle.crc.specs.Lemmas.Bits use in_order, reversed-lt, same_reversed
+from Rattle.crc.specs.Lemmas.Register use at_once, packed, register-append
+from native.Bits use
+    bit_or-eq-add, bit_xor-lt-two-pow, digit_laws, eq_of_test_bit-eq, mul-two-pow-lt-two-pow, test_bit,
+    test_bit_of_lt-two-pow, two-pow-le-two-pow, two-pow-pos
+from native.Bool use eqb, ltb
+from native.List use length
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The generator's bits
+
+plus : (w low i : ℕ) → low < 2 ^ w → test_bit (2 ^ w + low) i ≡ (eqb i w || (ltb i w && test_bit low i))
+plus w low i small =
+    ap (λ n. test_bit n i) (sym (bit_or-eq-add (2 ^ w) low apart))
+    ∙ simp digit_laws (elsewhere (i))
+  where
+    apart : bit_and (2 ^ w) low ≡ 0
+    apart = eq_of_test_bit-eq _ _ λ i. simp digit_laws (grind (test_bit_of_lt-two-pow w low i small))
+    elsewhere : (i : ℕ) → (eqb i w || test_bit low i) ≡ (eqb i w || (ltb i w && test_bit low i))
+    elsewhere i = grind (test_bit_of_lt-two-pow w low i small)
+
+pub generator-bit : (alg : Parameters) (i : ℕ)
+    → test_bit (generator alg) i ≡ (eqb i alg.width || (ltb i alg.width && test_bit alg.poly i))
+unfolding generator
+generator-bit alg i =
+    plus alg.width (alg.poly % 2 ^ alg.width) i (mod-lt alg.poly (two-pow-pos alg.width))
+    ∙ simp digit_laws grind_qf
+
+-- ---- The remainder
+
+-- One step of the division, seen from the other end
+step : (alg : Parameters) (n d : ℕ)
+    → reversed (alg.width + n)
+        (cond (test_bit d (alg.width + n)) (bit_xor d (generator alg * 2 ^ n)) d)
+    ≡ shifted (reversed alg.width alg.poly) (reversed (alg.width + suc n) d)
+unfolding shifted
+step alg n d = eq_of_test_bit-eq _ _ λ i. simp (in_order, generator-bit alg) (grind in_order)
+
+pub reversed-remainder : (alg : Parameters) (n d : ℕ)
+    → reversed alg.width (remainder alg.width (generator alg) n d)
+    ≡ after (reversed alg.width alg.poly) n (reversed (alg.width + n) d)
+unfolding remainder after
+reversed-remainder alg zero d =
+    let same : alg.width + 0 ≡ alg.width = omega in ap (λ w. reversed w d) (sym same)
+reversed-remainder alg (suc n) d =
+    reversed-remainder alg n (cond (test_bit d (alg.width + n)) (bit_xor d (generator alg * 2 ^ n)) d)
+    ∙ ap (after (reversed alg.width alg.poly) n) (step alg n d)
+
+less : (alg : Parameters) (n d : ℕ)
+    → d < 2 ^ (alg.width + suc n)
+    → cond (test_bit d (alg.width + n)) (bit_xor d (generator alg * 2 ^ n)) d < 2 ^ (alg.width + n)
+less alg n d small =
+    let rest = cond (test_bit d (alg.width + n)) (bit_xor d (generator alg * 2 ^ n)) d in
+    let whole : rest % 2 ^ (alg.width + n) ≡ rest =
+      eq_of_test_bit-eq _ _
+        λ i. simp (digit_laws, generator-bit alg)
+          (grind (test_bit_of_lt-two-pow (alg.width + suc n) d i small)) in
+    omega (whole, mod-lt rest (two-pow-pos (alg.width + n)))
+
+pub remainder-lt : (alg : Parameters) (n d : ℕ)
+    → d < 2 ^ (alg.width + n)
+    → remainder alg.width (generator alg) n d < 2 ^ alg.width
+unfolding remainder
+remainder-lt alg zero d small =
+    let same : alg.width + 0 ≡ alg.width = omega in rw (sym (ap (λ w. 2 ^ w) same)) small
+remainder-lt alg (suc n) d small = remainder-lt alg n _ (less alg n d small)
+
+-- ---- The message
+
+pub byte_in-lt : (refin : Bool) (byte : ℕ) → byte_in refin byte < 2 ^ 8
+byte_in-lt true byte = reversed-lt 8 byte
+byte_in-lt false byte = omega
+
+pub message-lt : (refin : Bool) (bytes : List ℕ) → message refin bytes < 2 ^ (8 * length bytes)
+unfolding message
+message-lt refin [] = omega
+message-lt refin (x ∷ xs) =
+    let n = 8 * length xs in
+    let more : 8 + n ≡ 8 * suc (length xs) = omega in
+    rw (sym more)
+      (bit_xor-lt-two-pow (8 + n) _ _
+        (mul-two-pow-lt-two-pow 8 n (8 + n) (byte_in refin x) (byte_in-lt refin x) omega)
+        (omega (message-lt refin xs, two-pow-le-two-pow n (8 + n) omega)))
+
+-- A byte as the register takes it: the first bit is the lowest.
+abbrev pub taken : (refin : Bool) (byte : ℕ) → ℕ
+taken refin byte = reversed 8 (byte_in refin byte)
+
+front : (n byte rest : ℕ)
+    → byte < 2 ^ 8
+    → rest < 2 ^ n
+    → reversed (8 + n) (bit_xor (byte * 2 ^ n) rest) ≡ bit_xor (reversed 8 byte) (reversed n rest * 2 ^ 8)
+front n byte rest small small2 =
+    eq_of_test_bit-eq _ _
+      λ i. simp in_order
+        (grind (test_bit_of_lt-two-pow n rest (8 + n - 1 - i) small2,
+          test_bit_of_lt-two-pow 8 byte (8 + n - 1 - i - n) small))
+
+pub reversed-message : (refin : Bool) (bytes : List ℕ)
+    → reversed (8 * length bytes) (message refin bytes) ≡ packed (map (taken refin) bytes)
+unfolding message packed reversed
+reversed-message refin [] = refl
+reversed-message refin (x ∷ xs) =
+    let more : 8 * suc (length xs) ≡ 8 + 8 * length xs = omega in
+    ap (λ n. reversed n (bit_xor (byte_in refin x * 2 ^ (8 * length xs)) (message refin xs))) more
+    ∙ front (8 * length xs) (byte_in refin x) (message refin xs) (byte_in-lt refin x) (message-lt refin xs)
+    ∙ ap (λ it. bit_xor (taken refin x) (it * 2 ^ 8)) (reversed-message refin xs)
+
+-- ---- The register after more bytes
+
+dividend : (w n r m : ℕ)
+    → reversed (w + n) (bit_xor (r * 2 ^ n) (m * 2 ^ w)) ≡ bit_xor (reversed w r) (reversed n m)
+dividend w n r m = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+length-map : (f : ℕ → ℕ) (xs : List ℕ) → length (map f xs) ≡ length xs
+length-map f [] = refl
+length-map f (x ∷ xs) = ap suc (length-map f xs)
+
+pub reversed-fed : (alg : Parameters) (r : ℕ) (bytes : List ℕ)
+    → reversed alg.width (fed alg r bytes)
+    ≡ register (reversed alg.width alg.poly) (reversed alg.width r) (map (taken alg.refin) bytes)
+unfolding fed
+reversed-fed alg r bytes =
+    let n = 8 * length bytes in
+    let p = reversed alg.width alg.poly in
+    reversed-remainder alg n (bit_xor (r * 2 ^ n) (message alg.refin bytes * 2 ^ alg.width))
+    ∙ ap (after p n)
+        (dividend alg.width n r (message alg.refin bytes)
+          ∙ ap (bit_xor (reversed alg.width r)) (reversed-message alg.refin bytes))
+    ∙ ap (λ k. after p (8 * k) (bit_xor (reversed alg.width r) (packed (map (taken alg.refin) bytes))))
+        (sym (length-map (taken alg.refin) bytes))
+    ∙ sym (at_once p (reversed alg.width r) (map (taken alg.refin) bytes))
+
+pub fed-lt : (alg : Parameters) (r : ℕ) (bytes : List ℕ) → r < 2 ^ alg.width → fed alg r bytes < 2 ^ alg.width
+unfolding fed
+fed-lt alg r bytes small =
+    let n = 8 * length bytes in
+    remainder-lt alg n _
+      (bit_xor-lt-two-pow (alg.width + n) _ _
+        (mul-two-pow-lt-two-pow alg.width n (alg.width + n) r small omega)
+        (mul-two-pow-lt-two-pow n alg.width (alg.width + n) (message alg.refin bytes)
+          (message-lt alg.refin bytes) omega))
+
+map-append : (f : ℕ → ℕ) (xs ys : List ℕ) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (λ it. f x ∷ it) (map-append f xs ys)
+
+pub fed-append : (alg : Parameters) (r : ℕ) (xs ys : List ℕ)
+    → r < 2 ^ alg.width
+    → fed alg (fed alg r xs) ys ≡ fed alg r (xs ++ ys)
+fed-append alg r xs ys small =
+    let p = reversed alg.width alg.poly in
+    same_reversed alg.width _ _
+      (fed-lt alg (fed alg r xs) ys (fed-lt alg r xs small)) (fed-lt alg r (xs ++ ys) small)
+      (reversed-fed alg (fed alg r xs) ys
+        ∙ ap (λ it. register p it (map (taken alg.refin) ys)) (reversed-fed alg r xs)
+        ∙ sym (register-append p (reversed alg.width r) (map (taken alg.refin) xs) (map (taken alg.refin) ys))
+        ∙ ap (register p (reversed alg.width r)) (sym (map-append (taken alg.refin) xs ys))
+        ∙ sym (reversed-fed alg r (xs ++ ys)))

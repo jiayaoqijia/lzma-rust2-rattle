@@ -1,0 +1,178 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The range decoder of LZMA, with its probabilities, bit trees and direct bits (LZMA specification, "The range
+//! decoder" and "Bit tree decoding").
+
+use core::marker::Model;
+use crate::Error;
+
+/// A range decoder over a slice of input. `pos` is the next byte to read. Past the end it reads zeros and sets `past`.
+#[derive(Clone, Copy)]
+pub struct Rc {
+    pub range: u32,
+    pub code: u32,
+    pub pos: usize,
+    pub past: bool,
+}
+
+impl Model for Rc {
+    ghost Value = { ℕ × ℕ × ℕ × Bool };
+    ghost Rc = { λ range code pos past. (range, code, pos, past) };
+}
+
+impl Rc {
+    /// A range decoder at the start of `inp`: a zero byte, then the code in four bytes, the first one highest.
+    pub fn init(inp: &[u8]) -> Result<Rc, Error>
+        ensures { result ≡ specs.rc_init inp.now }
+    {
+        if inp.len() < 5 {
+            return Err(Error::Eof);
+        }
+        if inp[0] != 0 {
+            return Err(Error::Data);
+        }
+        let code = ((inp[1] as u32 * 256 + inp[2] as u32) * 256 + inp[3] as u32) * 256 + inp[4] as u32;
+        if code == 4294967295 {
+            return Err(Error::Data);
+        }
+        Ok(Rc { range: 4294967295, code: code, pos: 5, past: false })
+    }
+
+    /// Shifts in a byte when the range is below 2 ^ 24.
+    pub fn normalize(&mut self, inp: &[u8])
+        ensures { self.new ≡ specs.norm inp.now self.old }
+    {
+        if self.range < 16777216 {
+            self.range = self.range << 8;
+            if self.pos < inp.len() {
+                self.code = (self.code << 8) + inp[self.pos] as u32;
+                self.pos += 1;
+            } else {
+                self.code = self.code << 8;
+                self.past = true;
+            }
+        }
+    }
+
+    /// Decodes one bit with the probability at `ps[i]`, and updates it.
+    pub fn bit(&mut self, inp: &[u8], ps: &mut [u16], i: usize) -> u32
+        requires { (i < length ps.old) × specs.small ps.old }
+        ensures value { result ≡ (specs.bit_at inp.now self.old ps.old i).0 }
+        ensures coder { self.new ≡ (specs.bit_at inp.now self.old ps.old i).1 }
+        ensures probs { ps.new ≡ (specs.bit_at inp.now self.old ps.old i).2 }
+        ensures small { specs.small ps.new }
+        ensures below { result < 2 }
+    {
+        let q = ps[i] as u32;
+        let b = (self.range >> 11) * q;
+        if self.code < b {
+            self.range = b;
+            ps[i] = (q + ((2048 - q) >> 5)) as u16;
+            self.normalize(inp);
+            0
+        } else {
+            self.range -= b;
+            self.code -= b;
+            ps[i] = (q - (q >> 5)) as u16;
+            self.normalize(inp);
+            1
+        }
+    }
+
+    /// A number of `n` bits from the bit tree at `base`, the highest bit first.
+    pub fn tree(&mut self, inp: &[u8], ps: &mut [u16], base: usize, n: u32) -> u32
+        requires { (n ≤ 8) × (base + 2 ^ n ≤ length ps.old) × specs.small ps.old }
+        ensures value { result ≡ (specs.tree inp.now self.old ps.old base n).0 }
+        ensures coder { self.new ≡ (specs.tree inp.now self.old ps.old base n).1 }
+        ensures probs { ps.new ≡ (specs.tree inp.now self.old ps.old base n).2 }
+        ensures small { specs.small ps.new }
+        ensures below { result < 2 ^ n }
+    {
+        let mut m: u32 = 1;
+        let mut i: u32 = 0;
+        while i < n {
+            let b = self.bit(inp, ps, base + m as usize);
+            m = 2 * m + b;
+            i += 1;
+        }
+        m - (1 << n)
+    }
+
+    /// A number of `n` bits from the bit tree at `base`, the lowest bit first.
+    pub fn rtree(&mut self, inp: &[u8], ps: &mut [u16], base: usize, n: u32) -> u32
+        requires { (n ≤ 8) × (base + 2 ^ n ≤ length ps.old) × specs.small ps.old }
+        ensures value { result ≡ (specs.rtree inp.now self.old ps.old base n).0 }
+        ensures coder { self.new ≡ (specs.rtree inp.now self.old ps.old base n).1 }
+        ensures probs { ps.new ≡ (specs.rtree inp.now self.old ps.old base n).2 }
+        ensures small { specs.small ps.new }
+        ensures below { result < 2 ^ n }
+    {
+        let mut m: u32 = 1;
+        let mut i: u32 = 0;
+        let mut v: u32 = 0;
+        let mut w: u32 = 1;
+        while i < n {
+            let b = self.bit(inp, ps, base + m as usize);
+            m = 2 * m + b;
+            v = v + b * w;
+            w = 2 * w;
+            i += 1;
+        }
+        v
+    }
+
+    /// `n` direct bits, the highest first.
+    pub fn direct(&mut self, inp: &[u8], n: u32) -> u32
+        requires { n ≤ 26 }
+        ensures value { result ≡ (specs.direct inp.now self.old n).0 }
+        ensures coder { self.new ≡ (specs.direct inp.now self.old n).1 }
+        ensures below { result < 2 ^ n }
+    {
+        let mut v: u32 = 0;
+        let mut i: u32 = 0;
+        while i < n {
+            let r = self.range >> 1;
+            self.range = r;
+            if r <= self.code && self.code - r < 2147483648 {
+                self.code -= r;
+                v = 2 * v + 1;
+            } else {
+                v = 2 * v;
+            }
+            self.normalize(inp);
+            i += 1;
+        }
+        v
+    }
+
+    /// A literal of 8 bits that follows a match: while its bits agree with those of `mb`, each is decoded with the
+    /// probabilities that belong to the match bit. It gives the literal plus 256.
+    pub fn matched(&mut self, inp: &[u8], ps: &mut [u16], base: usize, mb: u32) -> u32
+        requires { (base + 768 ≤ length ps.old) × specs.small ps.old }
+        ensures value { result ≡ (specs.mlit inp.now self.old ps.old base mb 8 1).0 }
+        ensures coder { self.new ≡ (specs.mlit inp.now self.old ps.old base mb 8 1).1 }
+        ensures probs { ps.new ≡ (specs.mlit inp.now self.old ps.old base mb 8 1).2 }
+        ensures small { specs.small ps.new }
+        ensures below { (256 ≤ result) × (result < 512) }
+    {
+        let mut sym: u32 = 1;
+        let mut i: u32 = 0;
+        let mut same = true;
+        while i < 8 && same {
+            let mbit = (mb >> (7 - i)) % 2;
+            let b = self.bit(inp, ps, base + 256 + 256 * mbit as usize + sym as usize);
+            sym = 2 * sym + b;
+            i += 1;
+            if mbit != b {
+                same = false;
+            }
+        }
+        while i < 8 {
+            let b = self.bit(inp, ps, base + sym as usize);
+            sym = 2 * sym + b;
+            i += 1;
+        }
+        sym
+    }
+}

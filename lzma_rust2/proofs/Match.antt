@@ -1,0 +1,85 @@
+-- Copyright 2026 The ruzstd-rattle Authors (copied from ruzstd-rattle)
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers about the match copy.
+from RattleGenerated.Prelude use ThisTarget
+mod Match ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, length, ltb, true, false, inl, inr, ◌∷◌, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Sequences.Slice.Bound use Bound, Excluded, Included, end_index, first_index
+from Rattle.lzma_rust2.crate.needs use
+    lzma-copy_match-chunks-init-goal, lzma-copy_match-chunks-preserved-goal, lzma-copy_match-returns-goal
+from Rattle.lzma_rust2.crate.proofs.Copy use copy-whole, copy-piece
+from Rattle.lzma_rust2.specs use grow
+from native.List use drop, take, take-append-drop
+
+-- What a call of `copy_within` with a range `start..end` says, with the ends of the range in place.
+picked : {S E L : ℕ} (P : ℕ → ℕ → Type 0) (f l : Bound ℕ) → f ≡ Included S → l ≡ Excluded E
+    → P (first_index f) (end_index L l) → P S E
+picked {S} {E} {L} P f l ef el p =
+    subst (λ b. P S (end_index L b)) el (subst (λ b. P (first_index b) (end_index L l)) ef p)
+
+pub lzma-copy_match-chunks-init {𝓁} : lzma-copy_match-chunks-init-goal {𝓁}
+lzma-copy_match-chunks-init known =
+    let o = known.args.out.old in
+    let d = known.args.d in
+    let e : o ≡ take d o ++ drop (d + 0) o =
+        sym (take-append-drop d o) ∙ ap (λ k. take d o ++ drop k o) (omega) in
+    (omega, omega (known.from.is, known.requires), known.requires.0, known.requires.2, e)
+
+pub lzma-copy_match-chunks-preserved {𝓁} : lzma-copy_match-chunks-preserved-goal {𝓁}
+lzma-copy_match-chunks-preserved known =
+    let o = known.args.out.old in
+    let d = known.args.d in
+    let off = known.args.off in
+    let done = known.chunks.done in
+    let c = known.if-ml-off.c in
+    let inv = known.chunks.invariant in
+    let cs : (c ≤ off) × (done + c ≤ known.args.ml) = elim known.if-ml-off.branch [
+      | inl way ↦ (omega (way.c-is, way.c.is, way.if-ml-off.is), omega (way.c-is, way.c.is, known.chunks-test.is))
+      | inr way ↦ (omega (way.c-is), omega (way.c-is, way.if-ml-off.is, known.chunks-test.is))
+    ] in
+    let v = known.copy_within-else-off-ml.ensures.value in
+    let w = picked (λ start end. (d + done + (end - start) ≤ length known.chunks.out)
+          × (known.borrow-copy_within-else-off-ml.new
+             ≡ take (d + done) known.chunks.out
+               ++ (take (end - start) (drop start known.chunks.out) ++ drop (d + done + (end - start)) known.chunks.out)))
+        v.0 v.1 v.2 v.3 v.6 in
+    let len : known.from.result + done + c - (known.from.result + done) ≡ c = omega in
+    let fr : known.from.result + done ≡ d - off + done = omega (inv.1) in
+    let piece = copy-piece o d off done c inv.2 (omega (inv.1)) cs.0 (omega (inv.3, cs.1)) in
+    let now : known.borrow-copy_within-else-off-ml.new ≡ grow (take d o) off (done + c) ++ drop (d + done + c) o =
+        rw (len, fr, inv.4) at w.1 ∙ piece in
+    let now2 : known.borrow-copy_within-else-off-ml.new ≡ grow (take d o) off (done + c) ++ drop (d + (done + c)) o =
+        now ∙ ap (λ k. grow (take d o) off (done + c) ++ drop k o) (omega) in
+    (omega (known.done.is, cs.1), inv.1, inv.2, inv.3,
+     now2 ∙ ap (λ k. grow (take d o) off k ++ drop (d + k) o) (sym known.done.is))
+
+
+pub lzma-copy_match-returns {𝓁} : lzma-copy_match-returns-goal {𝓁}
+lzma-copy_match-returns known =
+    let o = known.args.out.old in
+    let d = known.args.d in
+    let off = known.args.off in
+    let ml = known.args.ml in
+    let r = known.requires in
+    let got : known.if-off-ml.out ≡ grow (take d o) off ml ++ drop (d + ml) o = elim known.if-off-ml.branch [
+      | inl way ↦
+          let from = known.from.result in
+          let w = picked (λ start end. (d + (end - start) ≤ length o)
+                × (way.borrow-copy_within.new
+                   ≡ take d o ++ (take (end - start) (drop start o) ++ drop (d + (end - start)) o)))
+              way.copy_within.ensures.value.0 way.copy_within.ensures.value.1 way.copy_within.ensures.value.2
+              way.copy_within.ensures.value.3 way.copy_within.ensures.value.6 in
+          let len : from + ml - from ≡ ml = omega in
+          let fr : from ≡ d - off = omega (known.from.is, r) in
+          way.out-is ∙ rw (len, fr) at w.1 ∙ copy-whole o d off ml r.0 r.1 way.if-off-ml.is r.2
+      | inr way ↦
+          let inv = way.chunks.invariant in
+          let same : way.chunks.done ≡ ml = omega (inv.0, way.chunks-test.is) in
+          way.out-is ∙ inv.4 ∙ ap (λ k. grow (take d o) off k ++ drop (d + k) o) same
+    ] in
+    known.end-out ∙ got

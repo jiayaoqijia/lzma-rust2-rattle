@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "lzma_rust2",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crc",
+        "//sha256",
+        "@rattle//library/std",
+    ],
+)

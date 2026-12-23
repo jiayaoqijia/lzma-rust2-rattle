@@ -1,0 +1,24 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Each word has a size that `Width` asks for.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌≤◌
+from std.Path use ◌≡◌
+
+pub width-impl-Width-for-u8-size : (8 % 8 ≡ 0) × (8 ≤ 8) × (8 ≤ 128)
+width-impl-Width-for-u8-size = (omega, omega, omega)
+
+pub width-impl-Width-for-u16-size : (16 % 8 ≡ 0) × (8 ≤ 16) × (16 ≤ 128)
+width-impl-Width-for-u16-size = (omega, omega, omega)
+
+pub width-impl-Width-for-u32-size : (32 % 8 ≡ 0) × (8 ≤ 32) × (32 ≤ 128)
+width-impl-Width-for-u32-size = (omega, omega, omega)
+
+pub width-impl-Width-for-u64-size : (64 % 8 ≡ 0) × (8 ≤ 64) × (64 ≤ 128)
+width-impl-Width-for-u64-size = (omega, omega, omega)
+
+pub width-impl-Width-for-u128-size : (128 % 8 ≡ 0) × (8 ≤ 128) × (128 ≤ 128)
+width-impl-Width-for-u128-size = (omega, omega, omega)

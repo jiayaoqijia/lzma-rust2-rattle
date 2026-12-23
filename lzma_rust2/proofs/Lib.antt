@@ -1,0 +1,1133 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from native.List use elements, lengths
+
+pub mod Steps
+pub mod Copy
+pub mod Match
+pub mod Run
+pub mod Lz2
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, inl, inr, ◌⊎◌
+from native.List use get_or, set
+from native.Nat use mod-eq_of_lt, mul-le-mul_left, mul-le-mul_right, div-mul-le_self, pow-suc
+from native.Bits use two-pow-le-two-pow, two-pow-pos
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.lzma_rust2.specs use Coder, at, norm, bit, bit_at, bound, small, rtree_go, tree_go, mlit
+from Rattle.lzma_rust2.crate.proofs.Run use fin-of-ok, fin-ok-y, run-lit, run-match, run-far, run-long, run-cut, run-mark, run-done, take-set, take-grow, prev-fact, mb-fact
+from native.Bool use ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff
+from native.List use drop-take, take-take, get_or-eq_default
+from Rattle.lzma_rust2.specs use Hdr, one, next_at, next_np, chunk_got, lchunk, renew, hdr_of, lz2, lzma2
+from Rattle.lzma_rust2.specs use vi_go, idx_one, idx_go, idx_end, index
+from native.Nat use pow-add
+from Rattle.lzma_rust2.crate.proofs.Lz2 use vi-step, vi-cong, idx-step-err, idx-step-ok, idx-done, lz2-err, lz2-end, lz2-limit, lz2-one-err, lz2-one-ok, lz2-cong, cg-ok, cg-err, one-raw, one-lz, take-put
+from std.List use append_assoc
+from Rattle.lzma_rust2.types use Error, Eof, Data, Limit
+from Rattle.lzma_rust2.specs use fin, got, le_n, be32, rc_init
+from Rattle.lzma_rust2.specs use Coder, Lz, Sym, ok, marked, far, long, cut, run, ran, symbol, prev_of, mb_of, grow
+from RattleGenerated.Prelude use take, drop
+from Rattle.lzma_rust2.crate.proofs.Steps use mlit-same, mlit-differ, elem-or, quad, norm-keep, norm-read, norm-past, bit-zero, bit-one, small-set
+from Rattle.lzma_rust2.crate.needs use
+    impl-LzmaReader-new-returns-clause-ok-goal,
+    xz-dict_of-overflow_mul-v-goal, xz-dict_of-returns-clause-below-goal, xz-varint-loop-n-preserved-goal,
+    xz-index-returns-in-Err-2-goal, xz-index-loop-k-preserved-goal, xz-index-returns-goal,
+    lzma2-byte-returns-goal, lzma2-put-returns-goal, lzma2-step-returns-then-kind-eq1-goal, lzma2-step-returns-goal,
+    lzma2-lzma2-returns-in-Err-goal, lzma2-lzma2-returns-then-kind-eq0-goal, lzma2-lzma2-returns-then-len-d-goal,
+    lzma2-lzma2-returns-in-Err-2-goal, lzma2-lzma2-chunks-preserved-goal,
+    rc-impl-Rc-normalize-returns-goal, rc-impl-Rc-bit-overflow_mul-b-goal, rc-impl-Rc-bit-overflow_sub-ps-goal,
+    rc-impl-Rc-bit-overflow_sub-range-goal, rc-impl-Rc-bit-returns-goal, rc-impl-Rc-bit-returns-clause-coder-goal,
+    rc-impl-Rc-bit-returns-clause-probs-goal, rc-impl-Rc-bit-returns-clause-small-goal,
+    le32-returns-goal, rc-impl-Rc-init-returns-then-code-eq4294967295-goal, rc-impl-Rc-init-returns-goal, lzma-next-returns-goal, impl-LzmaReader-read-returns-goal, impl-XzReader-read-returns-goal, impl-Lzma2Reader-read-returns-goal, lzma-finish-returns-then-past-2-goal, lzma-finish-returns-then-code-eq0-2-goal, lzma-finish-returns-then-y-eq2-goal, lzma-finish-returns-then-known-goal, lzma-finish-returns-then-st-eq0-goal,
+    lzma-run-syms-preserved-goal, lzma-run-returns-clause-ran-goal, lzma-run-returns-else-r0-d-clause-ran-goal, lzma-run-returns-else-l-left-clause-ran-goal, lzma-run-returns-then-past-clause-ran-goal,
+    lzma-run-returns-else-y-eq1-clause-ran-goal,
+    rc-impl-Rc-rtree-loop-i-preserved-goal, rc-impl-Rc-matched-loop-i-preserved-goal, rc-impl-Rc-matched-loop-i-2-preserved-goal, rc-impl-Rc-direct-overflow_mul-v-goal, rc-impl-Rc-direct-overflow_add-v-goal, rc-impl-Rc-direct-overflow_mul-v-else-r-code-goal
+
+pub ruleset default_tactic = (auto, elements, lengths)
+
+-- ---- The range decoder
+
+pub rc-impl-Rc-normalize-returns {𝓁} : rc-impl-Rc-normalize-returns-goal {𝓁}
+rc-impl-Rc-normalize-returns known =
+    let F = known.fields_of-self in
+    let J = known.if-range-lt16777216 in
+    let inp : List ℕ = known.args.inp.now in
+    let s0 : Coder = (F.range, F.code, F.pos, F.past) in
+    let st : known.args.self.old ≡ s0 = F.is in
+    let back : norm inp known.args.self.old ≡ norm inp s0 = ap (λ x. norm inp x) st in
+    elim J.branch [
+    | inl way ↦
+        let K = way.if-pos-len in
+        let rr : J.self-range ≡ F.range * 256 = way.self-range-is ∙ mod-eq_of_lt (omega way.if-range-lt16777216.is) in
+        elim K.branch [
+        | inl w ↦
+            let lt : F.pos < length inp = omega (w.if-pos-len.is, way.len.ensures.value) in
+            let g : at inp F.pos ≡ w.element-inp.value = elem-or inp F.pos w.element-inp.value w.element-inp.is in
+            known.end-self
+            ∙ quad rr (way.self-code-is ∙ w.self-code-is ∙ ap (λ v. F.code * 256 % 4294967296 + v) (sym g))
+                (way.self-pos-is ∙ w.self-pos-is) (way.self-past-is ∙ w.self-past-is)
+            ∙ sym (norm-read inp s0 way.if-range-lt16777216.is lt) ∙ sym back
+        | inr w ↦
+            let ge : length inp ≤ F.pos = omega (w.if-pos-len.is, way.len.ensures.value) in
+            known.end-self
+            ∙ quad rr (way.self-code-is ∙ w.self-code-is) (way.self-pos-is ∙ w.self-pos-is) (way.self-past-is ∙ w.self-past-is)
+            ∙ sym (norm-past inp s0 way.if-range-lt16777216.is ge) ∙ sym back
+        ]
+    | inr way ↦
+        known.end-self ∙ quad way.self-range-is way.self-code-is way.self-pos-is way.self-past-is
+        ∙ sym (norm-keep inp s0 way.if-range-lt16777216.is) ∙ sym back
+    ]
+
+pub rc-impl-Rc-bit-overflow_sub-ps {𝓁} : rc-impl-Rc-bit-overflow_sub-ps-goal {𝓁}
+rc-impl-Rc-bit-overflow_sub-ps known =
+    let qv : get_or known.args.ps.old known.args.i 0 ≡ known.q.result =
+      elem-or known.args.ps.old known.args.i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    subst (λ v. v ≤ 2048) qv (known.requires.1 known.args.i)
+
+pub rc-impl-Rc-bit-overflow_mul-b {𝓁} : rc-impl-Rc-bit-overflow_mul-b-goal {𝓁}
+rc-impl-Rc-bit-overflow_mul-b known =
+    let qv : get_or known.args.ps.old known.args.i 0 ≡ known.q.result =
+      elem-or known.args.ps.old known.args.i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    let ql : known.q.result ≤ 2048 = subst (λ v. v ≤ 2048) qv (known.requires.1 known.args.i) in
+    let r : ℕ = known.fields_of-self.range in
+    let m1 : r / 2048 * known.q.result ≤ r / 2048 * 2048 = mul-le-mul_left (r / 2048) ql in
+    let m2 : r / 2048 * 2048 ≤ r = div-mul-le_self r 2048 in
+    omega (m1, m2, known.ranges-fields_of-self.self-range)
+
+pub rc-impl-Rc-bit-overflow_sub-range {𝓁} : rc-impl-Rc-bit-overflow_sub-range-goal {𝓁}
+rc-impl-Rc-bit-overflow_sub-range known =
+    let qv : get_or known.args.ps.old known.args.i 0 ≡ known.q.result =
+      elem-or known.args.ps.old known.args.i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    let ql : known.q.result ≤ 2048 = subst (λ v. v ≤ 2048) qv (known.requires.1 known.args.i) in
+    let r : ℕ = known.fields_of-self.range in
+    let m1 : r / 2048 * known.q.result ≤ r / 2048 * 2048 = mul-le-mul_left (r / 2048) ql in
+    let m2 : r / 2048 * 2048 ≤ r = div-mul-le_self r 2048 in
+    omega (m1, m2, known.b.is)
+
+pub rc-impl-Rc-bit-returns {𝓁} : rc-impl-Rc-bit-returns-goal {𝓁}
+rc-impl-Rc-bit-returns known =
+    let F = known.fields_of-self in
+    let inp : List ℕ = known.args.inp.now in
+    let ps : List ℕ = known.args.ps.old in
+    let i : ℕ = known.args.i in
+    let q : ℕ = known.q.result in
+    let s0 : Coder = (F.range, F.code, F.pos, F.past) in
+    let qv : get_or ps i 0 ≡ q = elem-or ps i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    let base : bit inp known.args.self.old (get_or ps i 0) ≡ bit inp s0 q =
+      ap (λ x. bit inp x (get_or ps i 0)) F.is ∙ ap (λ v. bit inp s0 v) qv in
+    let bq : known.b.result ≡ bound F.range q = known.b.is in
+    elim known.if-code-b.branch [
+    | inl way ↦
+        let e : bit inp known.args.self.old (get_or ps i 0) ≡ (0, norm inp (bound F.range q, F.code, F.pos, F.past), q + (2048 - q) / 32) =
+          base ∙ bit-zero inp s0 q (subst (λ x. F.code < x) bq way.if-code-b.is) in
+        way.value-is ∙ sym (ap (λ o. o.0) e)
+    | inr way ↦
+        let e : bit inp known.args.self.old (get_or ps i 0) ≡ (1, norm inp (F.range - bound F.range q, F.code - bound F.range q, F.pos, F.past), q - q / 32) =
+          base ∙ bit-one inp s0 q (subst (λ x. x ≤ F.code) bq way.if-code-b.is) in
+        way.value-is ∙ sym (ap (λ o. o.0) e)
+    ]
+
+pub rc-impl-Rc-bit-returns-clause-coder {𝓁} : rc-impl-Rc-bit-returns-clause-coder-goal {𝓁}
+rc-impl-Rc-bit-returns-clause-coder known =
+    let F = known.fields_of-self in
+    let inp : List ℕ = known.args.inp.now in
+    let ps : List ℕ = known.args.ps.old in
+    let i : ℕ = known.args.i in
+    let q : ℕ = known.q.result in
+    let s0 : Coder = (F.range, F.code, F.pos, F.past) in
+    let qv : get_or ps i 0 ≡ q = elem-or ps i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    let base : bit inp known.args.self.old (get_or ps i 0) ≡ bit inp s0 q =
+      ap (λ x. bit inp x (get_or ps i 0)) F.is ∙ ap (λ v. bit inp s0 v) qv in
+    let bq : known.b.result ≡ bound F.range q = known.b.is in
+    elim known.if-code-b.branch [
+    | inl way ↦
+        let e : bit inp known.args.self.old (get_or ps i 0) ≡ (0, norm inp (bound F.range q, F.code, F.pos, F.past), q + (2048 - q) / 32) =
+          base ∙ bit-zero inp s0 q (subst (λ x. F.code < x) bq way.if-code-b.is) in
+        known.end-self ∙ way.self-is ∙ way.normalize.ensures.value ∙ ap (λ v. norm inp (v, F.code, F.pos, F.past)) bq ∙ sym (ap (λ o. o.1) e)
+    | inr way ↦
+        let e : bit inp known.args.self.old (get_or ps i 0) ≡ (1, norm inp (F.range - bound F.range q, F.code - bound F.range q, F.pos, F.past), q - q / 32) =
+          base ∙ bit-one inp s0 q (subst (λ x. x ≤ F.code) bq way.if-code-b.is) in
+        known.end-self ∙ way.self-is ∙ way.normalize-else-code-b.ensures.value ∙ ap (λ v. norm inp (F.range - v, F.code - v, F.pos, F.past)) bq ∙ sym (ap (λ o. o.1) e)
+    ]
+
+pub rc-impl-Rc-bit-returns-clause-probs {𝓁} : rc-impl-Rc-bit-returns-clause-probs-goal {𝓁}
+rc-impl-Rc-bit-returns-clause-probs known =
+    let F = known.fields_of-self in
+    let inp : List ℕ = known.args.inp.now in
+    let ps : List ℕ = known.args.ps.old in
+    let i : ℕ = known.args.i in
+    let q : ℕ = known.q.result in
+    let s0 : Coder = (F.range, F.code, F.pos, F.past) in
+    let qv : get_or ps i 0 ≡ q = elem-or ps i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    let base : bit inp known.args.self.old (get_or ps i 0) ≡ bit inp s0 q =
+      ap (λ x. bit inp x (get_or ps i 0)) F.is ∙ ap (λ v. bit inp s0 v) qv in
+    let bq : known.b.result ≡ bound F.range q = known.b.is in
+    elim known.if-code-b.branch [
+    | inl way ↦
+        let e : bit inp known.args.self.old (get_or ps i 0) ≡ (0, norm inp (bound F.range q, F.code, F.pos, F.past), q + (2048 - q) / 32) =
+          base ∙ bit-zero inp s0 q (subst (λ x. F.code < x) bq way.if-code-b.is) in
+        known.end-ps ∙ way.ps-is ∙ sym (ap (λ o. set ps i o.2) e)
+    | inr way ↦
+        let e : bit inp known.args.self.old (get_or ps i 0) ≡ (1, norm inp (F.range - bound F.range q, F.code - bound F.range q, F.pos, F.past), q - q / 32) =
+          base ∙ bit-one inp s0 q (subst (λ x. x ≤ F.code) bq way.if-code-b.is) in
+        known.end-ps ∙ way.ps-is ∙ sym (ap (λ o. set ps i o.2) e)
+    ]
+
+pub rc-impl-Rc-bit-returns-clause-small {𝓁} : rc-impl-Rc-bit-returns-clause-small-goal {𝓁}
+rc-impl-Rc-bit-returns-clause-small known =
+    let ps : List ℕ = known.args.ps.old in
+    let i : ℕ = known.args.i in
+    let q : ℕ = known.q.result in
+    let qv : get_or ps i 0 ≡ q = elem-or ps i known.element-ps.value known.element-ps.is ∙ sym known.q.is in
+    let ql : q ≤ 2048 = subst (λ v. v ≤ 2048) qv (known.requires.1 i) in
+    elim known.if-code-b.branch [
+    | inl way ↦ subst (λ l. small l) (sym (known.end-ps ∙ way.ps-is)) (small-set ps i (q + (2048 - q) / 32) known.requires.1 (omega ql))
+    | inr way ↦ subst (λ l. small l) (sym (known.end-ps ∙ way.ps-is)) (small-set ps i (q - q / 32) known.requires.1 (omega ql))
+    ]
+
+pub rc-impl-Rc-direct-overflow_mul-v {𝓁} : rc-impl-Rc-direct-overflow_mul-v-goal {𝓁}
+rc-impl-Rc-direct-overflow_mul-v known =
+    let I = known.loop-i.invariant in
+    let p : 2 ^ known.loop-i.i ≤ 2 ^ 25 = two-pow-le-two-pow known.loop-i.i 25 (omega (I.1, known.loop-i-test.is)) in
+    omega (I.2, p)
+
+pub rc-impl-Rc-direct-overflow_add-v {𝓁} : rc-impl-Rc-direct-overflow_add-v-goal {𝓁}
+rc-impl-Rc-direct-overflow_add-v known =
+    let I = known.loop-i.invariant in
+    let p : 2 ^ known.loop-i.i ≤ 2 ^ 25 = two-pow-le-two-pow known.loop-i.i 25 (omega (I.1, known.loop-i-test.is)) in
+    omega (I.2, p)
+
+pub rc-impl-Rc-direct-overflow_mul-v-else-r-code {𝓁} : rc-impl-Rc-direct-overflow_mul-v-else-r-code-goal {𝓁}
+rc-impl-Rc-direct-overflow_mul-v-else-r-code known =
+    let I = known.loop-i.invariant in
+    let p : 2 ^ known.loop-i.i ≤ 2 ^ 25 = two-pow-le-two-pow known.loop-i.i 25 (omega (I.1, known.loop-i-test.is)) in
+    omega (I.2, p)
+
+pub rc-impl-Rc-rtree-loop-i-preserved {𝓁} : rc-impl-Rc-rtree-loop-i-preserved-goal {𝓁}
+rc-impl-Rc-rtree-loop-i-preserved known =
+    let I = known.loop-i.invariant in
+    let L = known.loop-i in
+    let E = known.bit-b.ensures in
+    let inp : List ℕ = known.args.inp.now in
+    let base : ℕ = known.args.base in
+    let n : ℕ = known.args.n in
+    let i : ℕ = L.i in
+    let b : ℕ = known.bit-b.result in
+    let o : ℕ × Coder × List ℕ = bit_at inp L.self L.ps (base + L.m) in
+    let k : ℕ = n - (i + 1) in
+    let nk : n - i ≡ suc k = omega (I.0, known.loop-i-test.is) in
+    let ii : known.i.result ≡ i + 1 = known.i.is in
+    let su : i + 1 ≡ suc i = omega in
+    let e1 : 2 ^ known.i.result ≡ 2 ^ i * 2 = ap (λ t. 2 ^ t) (ii ∙ su) ∙ pow-suc 2 i in
+    let su2 : known.i.result + 1 ≡ suc (suc i) = omega ii in
+    let e2 : 2 ^ (known.i.result + 1) ≡ 2 ^ i * 2 * 2 = ap (λ t. 2 ^ t) su2 ∙ pow-suc 2 (suc i) ∙ ap (λ x. x * 2) (pow-suc 2 i) in
+    let b1 : b ≤ 1 = omega E.below in
+    let bw : b * L.w ≤ 1 * L.w = mul-le-mul_right L.w b1 in
+    let mv : known.m.result ≡ 2 * L.m + o.0 = known.m.is ∙ ap (λ x. 2 * L.m + x) E.value in
+    let vv : known.v.result ≡ L.v + o.0 * 2 ^ i = known.v.is ∙ ap (λ x. L.v + b * x) I.5 ∙ ap (λ x. L.v + x * 2 ^ i) E.value in
+    let A : rtree_go inp known.borrow-bit.new known.borrow-bit-2.new base (n - known.i.result) known.m.result known.i.result known.v.result
+          ≡ rtree_go inp o.1 o.2 base k (2 * L.m + o.0) (i + 1) (L.v + o.0 * 2 ^ i) =
+      rw (E.coder, E.probs, ii, mv, vv) refl in
+    ( omega (I.0, known.loop-i-test.is, ii), I.1, omega (I.2, e1, mv, known.m.is), omega (I.3, e1, e2, known.m.is, b1),
+      omega (I.4, I.5, e1, known.v.is, bw), known.w.is ∙ ap (λ x. 2 * x) I.5 ∙ omega e1 ,
+      omega (I.6, known.borrow-bit-2.length), E.small,
+      A ∙ sym (ap (λ t. rtree_go inp L.self L.ps base t L.m i L.v) nk) ∙ I.8 )
+
+pub rc-impl-Rc-matched-loop-i-2-preserved {𝓁} : rc-impl-Rc-matched-loop-i-2-preserved-goal {𝓁}
+rc-impl-Rc-matched-loop-i-2-preserved known =
+    let L = known.loop-i-2 in
+    let I = L.invariant in
+    let E = known.bit-b-2.ensures in
+    let inp : List ℕ = known.args.inp.now in
+    let base : ℕ = known.args.base in
+    let i : ℕ = L.i in
+    let o : ℕ × Coder × List ℕ = bit_at inp L.self L.ps (base + L.sym) in
+    let k : ℕ = 8 - (i + 1) in
+    let nk : 8 - i ≡ suc k = omega (I.0, known.loop-i-2-test.is) in
+    let ii : known.i.result ≡ i + 1 = known.i.is in
+    let su : i + 1 ≡ suc i = omega in
+    let e1 : 2 ^ known.i.result ≡ 2 ^ i * 2 = ap (λ t. 2 ^ t) (ii ∙ su) ∙ pow-suc 2 i in
+    let su2 : known.i.result + 1 ≡ suc (suc i) = omega ii in
+    let e2 : 2 ^ (known.i.result + 1) ≡ 2 ^ i * 2 * 2 = ap (λ t. 2 ^ t) su2 ∙ pow-suc 2 (suc i) ∙ ap (λ x. x * 2) (pow-suc 2 i) in
+    let b1 : known.bit-b-2.result ≤ 1 = omega E.below in
+    let mv : known.sym.result ≡ 2 * L.sym + o.0 = known.sym.is ∙ ap (λ x. 2 * L.sym + x) E.value in
+    let A : tree_go inp known.borrow-bit-2.new known.borrow-bit-3.new base (8 - known.i.result) known.sym.result
+          ≡ tree_go inp o.1 o.2 base k (2 * L.sym + o.0) =
+      rw (E.coder, E.probs, ii, mv) refl in
+    ( omega (I.0, known.loop-i-2-test.is, ii), omega (I.1, e1, known.sym.is), omega (I.2, e1, e2, known.sym.is, b1),
+      omega (I.3, known.borrow-bit-3.length), E.small,
+      A ∙ sym (ap (λ t. tree_go inp L.self L.ps base t L.sym) nk) ∙ I.5 )
+
+pub rc-impl-Rc-matched-loop-i-preserved {𝓁} : rc-impl-Rc-matched-loop-i-preserved-goal {𝓁}
+rc-impl-Rc-matched-loop-i-preserved known =
+    let L = known.loop-i in
+    let I = L.invariant in
+    let E = known.bit-b.ensures in
+    let inp : List ℕ = known.args.inp.now in
+    let base : ℕ = known.args.base in
+    let mb : ℕ = known.args.mb in
+    let i : ℕ = L.i in
+    let k : ℕ = 8 - (i + 1) in
+    let kk : 7 - i ≡ k = omega in
+    let mv0 : known.mbit.result ≡ mb / 2 ^ k % 2 = known.mbit.is ∙ ap (λ t. mb / 2 ^ t % 2) kk in
+    let o : ℕ × Coder × List ℕ = bit_at inp L.self L.ps (base + 256 + 256 * (mb / 2 ^ k % 2) + L.sym) in
+    let ix : base + 256 + 256 * known.mbit.result + L.sym ≡ base + 256 + 256 * (mb / 2 ^ k % 2) + L.sym =
+      ap (λ t. base + 256 + 256 * t + L.sym) mv0 in
+    let bv : known.bit-b.result ≡ o.0 = E.value ∙ ap (λ t. (bit_at inp L.self L.ps t).0) ix in
+    let cv : known.borrow-bit.new ≡ o.1 = E.coder ∙ ap (λ t. (bit_at inp L.self L.ps t).1) ix in
+    let pv : known.borrow-bit-then-same.new ≡ o.2 = E.probs ∙ ap (λ t. (bit_at inp L.self L.ps t).2) ix in
+    let nk : 8 - i ≡ suc k = omega (I.0, known.if-i-lt8.is) in
+    let ii : known.i.result ≡ i + 1 = known.i.is in
+    let su : i + 1 ≡ suc i = omega in
+    let e1 : 2 ^ known.i.result ≡ 2 ^ i * 2 = ap (λ t. 2 ^ t) (ii ∙ su) ∙ pow-suc 2 i in
+    let su2 : known.i.result + 1 ≡ suc (suc i) = omega ii in
+    let e2 : 2 ^ (known.i.result + 1) ≡ 2 ^ i * 2 * 2 = ap (λ t. 2 ^ t) su2 ∙ pow-suc 2 (suc i) ∙ ap (λ x. x * 2) (pow-suc 2 i) in
+    let b1 : known.bit-b.result ≤ 1 = omega E.below in
+    let mv : known.sym.result ≡ 2 * L.sym + o.0 = known.sym.is ∙ ap (λ x. 2 * L.sym + x) bv in
+    let st : mlit inp L.self L.ps base mb (8 - i) L.sym ≡ mlit inp known.args.self.old known.args.ps.old base mb 8 1 =
+      sym (ap (λ c. cond c (mlit inp L.self L.ps base mb (8 - i) L.sym) (tree_go inp L.self L.ps base (8 - i) L.sym)) known.if-same.is) ∙ I.5 in
+    let st2 : mlit inp L.self L.ps base mb (suc k) L.sym ≡ mlit inp known.args.self.old known.args.ps.old base mb 8 1 =
+      sym (ap (λ t. mlit inp L.self L.ps base mb t L.sym) nk) ∙ st in
+    let eq =
+      elim known.if-mbit-b.branch as (λ _. cond known.if-mbit-b.same
+          (mlit inp known.borrow-bit.new known.borrow-bit-then-same.new base mb (8 - known.i.result) known.sym.result)
+          (tree_go inp known.borrow-bit.new known.borrow-bit-then-same.new base (8 - known.i.result) known.sym.result)
+        ≡ mlit inp known.args.self.old known.args.ps.old base mb 8 1) [
+      | inl way ↦
+          let ne : mb / 2 ^ k % 2 ≢ o.0 = λ e. way.if-mbit-b.is (mv0 ∙ e ∙ sym bv) in
+          rw (way.same-is, cv, pv, ii, mv) (sym (mlit-differ inp L.self L.ps base mb k L.sym ne) ∙ st2)
+      | inr way ↦
+          let eqv : mb / 2 ^ k % 2 ≡ o.0 = sym mv0 ∙ way.if-mbit-b.is ∙ bv in
+          rw (way.same-is, known.if-same.is, cv, pv, ii, mv) (sym (mlit-same inp L.self L.ps base mb k L.sym eqv) ∙ st2)
+      ] in
+    ( omega (I.0, known.if-i-lt8.is, ii), omega (I.1, e1, known.sym.is), omega (I.2, e1, e2, known.sym.is, b1),
+      omega (I.3, known.borrow-bit-then-same.length), E.small, eq )
+
+-- ---- The run of symbols
+
+pub lzma-run-syms-preserved {𝓁} : lzma-run-syms-preserved-goal {𝓁}
+lzma-run-syms-preserved known =
+    let S = known.syms in
+    let I = S.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let d : ℕ = S.d in
+    let o : List ℕ = S.out in
+    let h : List ℕ = take d o in
+    let f : ℕ = I.5.0 in
+    let lt : 0 < S.left = known.syms-test.is in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : S.rc.3 ≡ false = ap p3 known.fields_of-rc.is ∙ known.if-past.is in
+    let le : d ≤ length o = omega (I.2, I.3) in
+    let lh : length h ≡ d = grind (lengths, le) in
+    let pr : Lz → ℕ = λ z. z.r0 in
+    let F = known.fields_of-lz in
+    let r0e : S.lz.r0 ≡ F.r0 = ap pr F.is in
+    let P : ℕ = known.if-d-ws.prev in
+    let M : ℕ = known.if-r0-d.mb in
+    let pc : ((ws < d) × (get_or o (d - 1) 0 ≡ P)) ⊎ ((d ≤ ws) × (P ≡ 0)) = elim known.if-d-ws.branch [
+      | inl way ↦ inl (way.if-d-ws.is, elem-or o (d - 1) way.element-out.value way.element-out.is ∙ sym way.prev.is ∙ sym way.prev-is)
+      | inr way ↦ inr (way.if-d-ws.is, way.prev-is)
+      ] in
+    let mc : ((F.r0 < d) × (get_or o (d - 1 - F.r0) 0 ≡ M)) ⊎ ((d ≤ F.r0) × (M ≡ 0)) = elim known.if-r0-d.branch [
+      | inl way ↦ inl (way.if-r0-d.is, elem-or o (d - 1 - F.r0) way.element-out.value way.element-out.is ∙ sym way.mb.is ∙ sym way.mb-is)
+      | inr way ↦ inr (way.if-r0-d.is, way.mb-is)
+      ] in
+    let pe : P ≡ prev_of h ws = prev-fact o ws d P le pc in
+    let me : M ≡ mb_of h S.lz.r0 = mb-fact o F.r0 d M le mc ∙ ap (λ r. mb_of h r) (sym r0e) in
+    let R = known.symbol-y.result in
+    let B1 : Lz = known.borrow-symbol.new in
+    let y : Sym = (R.0, R.1, known.borrow-symbol-2.new, B1) in
+    let ep : d - ws ≡ length h - ws = ap (λ x. x - ws) (sym lh) in
+    let YE : y ≡ symbol inp S.rc S.lz (length h - ws) (prev_of h ws) (mb_of h S.lz.r0) =
+        known.symbol-y.ensures.value
+        ∙ ap (λ p. symbol inp S.rc S.lz p P M) ep
+        ∙ ap (λ q. symbol inp S.rc S.lz (length h - ws) q M) pe
+        ∙ ap (λ m. symbol inp S.rc S.lz (length h - ws) (prev_of h ws) m) me in
+    let fs : suc (f - 1) ≡ f = omega (I.5.1, lt) in
+    let E1 : run inp ws dict known.args.want known.args.want known.args.rc.old known.args.lz.old (take known.args.d0 known.args.out.old)
+           ≡ run inp ws dict (suc (f - 1)) S.left S.rc S.lz h =
+        I.5.2 ∙ ap (λ g. run inp ws dict g S.left S.rc S.lz h) (sym fs) in
+    let F2 = known.fields_of-lz-2 in
+    let r2e : B1.r0 ≡ F2.r0 = ap pr F2.is in
+    let K = known.if-y-eq0 in
+    let keep : length K.out ≡ length o = K.out-keeps_length in
+    elim K.branch [
+    | inl way ↦
+        let st = run-lit inp ws dict (f - 1) S.left S.rc S.lz h y lt np (sym YE) way.if-y-eq0.is in
+        let dlt : d < length o = omega (I.2, I.3, lt) in
+        let TT : take K.d K.out ≡ h ++ [ R.1 ] = rw (way.out-is, way.d-is, way.d.is) (take-set o d R.1 dlt) in
+        let LL : K.left ≡ S.left - 1 = way.left-is ∙ way.left.is in
+        let E3 : run inp ws dict (f - 1) (S.left - 1) known.borrow-symbol-2.new B1 (h ++ [ R.1 ])
+               ≡ run inp ws dict (f - 1) K.left known.borrow-symbol-2.new B1 (take K.d K.out) = rw (LL, TT) refl in
+        ( I.0, omega (I.1, way.d-is, way.d.is), omega (I.2, way.d-is, way.d.is, way.left-is, way.left.is, lt),
+          omega (I.3, keep), omega (I.4, keep), (f - 1, omega (LL, I.5.1, lt), E1 ∙ st ∙ E3) )
+    | inr way ↦
+        let sz = known.symbol-y.ensures.sizes in
+        let t1 : B1.r0 < length h - ws = omega (r2e, lh, way.if-r0-d-then-y-eq1.is) in
+        let t2 : B1.r0 < dict = omega (r2e, way.if-r0-dict.is) in
+        let t3 : R.1 ≤ S.left = omega (way.l.is, way.if-l-left.is) in
+        let st = run-match inp ws dict (f - 1) S.left S.rc S.lz h y lt np (sym YE) way.if-y-eq1.is t1 t2 t3 in
+        let le2 : d + R.1 ≤ length o = omega (I.2, I.3, t3) in
+        let TT : take K.d K.out ≡ grow h (B1.r0 + 1) R.1 =
+            rw (way.out-is, way.d-is, way.d.is, way.copy_match.ensures.value, r2e, way.l.is) (take-grow o d (F2.r0 + 1) R.1 le2) in
+        let LL : K.left ≡ S.left - R.1 = way.left-is ∙ way.left.is ∙ ap (λ x. S.left - x) way.l.is in
+        let E3 : run inp ws dict (f - 1) (S.left - R.1) known.borrow-symbol-2.new B1 (grow h (B1.r0 + 1) R.1)
+               ≡ run inp ws dict (f - 1) K.left known.borrow-symbol-2.new B1 (take K.d K.out) = rw (LL, TT) refl in
+        ( I.0, omega (I.1, way.d-is, way.d.is), omega (I.2, way.d-is, way.d.is, way.left-is, way.left.is, way.l.is, t3),
+          omega (I.3, keep), omega (I.4, keep), (f - 1, omega (LL, I.5.1, lt, sz.3 (omega (way.if-y-eq1.is))), E1 ∙ st ∙ E3) )
+    ]
+
+pub lzma-run-returns-else-r0-d-clause-ran {𝓁} : lzma-run-returns-else-r0-d-clause-ran-goal {𝓁}
+lzma-run-returns-else-r0-d-clause-ran known =
+    let S = known.syms in
+    let I = S.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let d : ℕ = S.d in
+    let o : List ℕ = S.out in
+    let h : List ℕ = take d o in
+    let f : ℕ = I.5.0 in
+    let lt : 0 < S.left = known.syms-test.is in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : S.rc.3 ≡ false = ap p3 known.fields_of-rc.is ∙ known.if-past.is in
+    let le : d ≤ length o = omega (I.2, I.3) in
+    let lh : length h ≡ d = grind (lengths, le) in
+    let pr : Lz → ℕ = λ z. z.r0 in
+    let F = known.fields_of-lz in
+    let r0e : S.lz.r0 ≡ F.r0 = ap pr F.is in
+    let P : ℕ = known.if-d-ws.prev in
+    let M : ℕ = known.if-r0-d.mb in
+    let pc : ((ws < d) × (get_or o (d - 1) 0 ≡ P)) ⊎ ((d ≤ ws) × (P ≡ 0)) = elim known.if-d-ws.branch [
+      | inl way ↦ inl (way.if-d-ws.is, elem-or o (d - 1) way.element-out.value way.element-out.is ∙ sym way.prev.is ∙ sym way.prev-is)
+      | inr way ↦ inr (way.if-d-ws.is, way.prev-is)
+      ] in
+    let mc : ((F.r0 < d) × (get_or o (d - 1 - F.r0) 0 ≡ M)) ⊎ ((d ≤ F.r0) × (M ≡ 0)) = elim known.if-r0-d.branch [
+      | inl way ↦ inl (way.if-r0-d.is, elem-or o (d - 1 - F.r0) way.element-out.value way.element-out.is ∙ sym way.mb.is ∙ sym way.mb-is)
+      | inr way ↦ inr (way.if-r0-d.is, way.mb-is)
+      ] in
+    let pe : P ≡ prev_of h ws = prev-fact o ws d P le pc in
+    let me : M ≡ mb_of h S.lz.r0 = mb-fact o F.r0 d M le mc ∙ ap (λ r. mb_of h r) (sym r0e) in
+    let R = known.symbol-y.result in
+    let B1 : Lz = known.borrow-symbol.new in
+    let y : Sym = (R.0, R.1, known.borrow-symbol-2.new, B1) in
+    let ep : d - ws ≡ length h - ws = ap (λ x. x - ws) (sym lh) in
+    let YE : y ≡ symbol inp S.rc S.lz (length h - ws) (prev_of h ws) (mb_of h S.lz.r0) =
+        known.symbol-y.ensures.value
+        ∙ ap (λ p. symbol inp S.rc S.lz p P M) ep
+        ∙ ap (λ q. symbol inp S.rc S.lz (length h - ws) q M) pe
+        ∙ ap (λ m. symbol inp S.rc S.lz (length h - ws) (prev_of h ws) m) me in
+    let fs : suc (f - 1) ≡ f = omega (I.5.1, lt) in
+    let E1 : run inp ws dict known.args.want known.args.want known.args.rc.old known.args.lz.old (take known.args.d0 known.args.out.old)
+           ≡ run inp ws dict (suc (f - 1)) S.left S.rc S.lz h =
+        I.5.2 ∙ ap (λ g. run inp ws dict g S.left S.rc S.lz h) (sym fs) in
+    let F2 = known.fields_of-lz-2 in
+    let r2e : B1.r0 ≡ F2.r0 = ap pr F2.is in
+    let u : (ltb B1.r0 (length h - ws) && ltb B1.r0 dict) ≡ false = elim known.not-then-r0-d.branch [
+      | inl way ↦
+          let v : ltb B1.r0 (length h - ws) ≡ false = (ltb-eq-false_iff B1.r0 (length h - ws)).1 (omega (r2e, lh, way.if-r0-d-then-y-eq1.is)) in
+          rw v refl
+      | inr way ↦
+          let v : ltb B1.r0 (length h - ws) ≡ true = (ltb-eq-true_iff B1.r0 (length h - ws)).1 (omega (r2e, lh, way.if-r0-d-then-y-eq1.is)) in
+          let w : ltb B1.r0 dict ≡ false = (ltb-eq-false_iff B1.r0 dict).1 (omega (r2e, way.if-r0-dict.is)) in
+          rw (v, w) refl
+      ] in
+    let RR = E1 ∙ run-far inp ws dict (f - 1) S.left S.rc S.lz h y lt np (sym YE) known.if-y-eq1.is u in
+    subst (λ r. ran r 2 known.args.rc.new known.args.lz.new (take d known.args.out.new)) (sym RR) refl
+
+pub lzma-run-returns-else-l-left-clause-ran {𝓁} : lzma-run-returns-else-l-left-clause-ran-goal {𝓁}
+lzma-run-returns-else-l-left-clause-ran known =
+    let S = known.syms in
+    let I = S.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let d : ℕ = S.d in
+    let o : List ℕ = S.out in
+    let h : List ℕ = take d o in
+    let f : ℕ = I.5.0 in
+    let lt : 0 < S.left = known.syms-test.is in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : S.rc.3 ≡ false = ap p3 known.fields_of-rc.is ∙ known.if-past.is in
+    let le : d ≤ length o = omega (I.2, I.3) in
+    let lh : length h ≡ d = grind (lengths, le) in
+    let pr : Lz → ℕ = λ z. z.r0 in
+    let F = known.fields_of-lz in
+    let r0e : S.lz.r0 ≡ F.r0 = ap pr F.is in
+    let P : ℕ = known.if-d-ws.prev in
+    let M : ℕ = known.if-r0-d.mb in
+    let pc : ((ws < d) × (get_or o (d - 1) 0 ≡ P)) ⊎ ((d ≤ ws) × (P ≡ 0)) = elim known.if-d-ws.branch [
+      | inl way ↦ inl (way.if-d-ws.is, elem-or o (d - 1) way.element-out.value way.element-out.is ∙ sym way.prev.is ∙ sym way.prev-is)
+      | inr way ↦ inr (way.if-d-ws.is, way.prev-is)
+      ] in
+    let mc : ((F.r0 < d) × (get_or o (d - 1 - F.r0) 0 ≡ M)) ⊎ ((d ≤ F.r0) × (M ≡ 0)) = elim known.if-r0-d.branch [
+      | inl way ↦ inl (way.if-r0-d.is, elem-or o (d - 1 - F.r0) way.element-out.value way.element-out.is ∙ sym way.mb.is ∙ sym way.mb-is)
+      | inr way ↦ inr (way.if-r0-d.is, way.mb-is)
+      ] in
+    let pe : P ≡ prev_of h ws = prev-fact o ws d P le pc in
+    let me : M ≡ mb_of h S.lz.r0 = mb-fact o F.r0 d M le mc ∙ ap (λ r. mb_of h r) (sym r0e) in
+    let R = known.symbol-y.result in
+    let B1 : Lz = known.borrow-symbol.new in
+    let y : Sym = (R.0, R.1, known.borrow-symbol-2.new, B1) in
+    let ep : d - ws ≡ length h - ws = ap (λ x. x - ws) (sym lh) in
+    let YE : y ≡ symbol inp S.rc S.lz (length h - ws) (prev_of h ws) (mb_of h S.lz.r0) =
+        known.symbol-y.ensures.value
+        ∙ ap (λ p. symbol inp S.rc S.lz p P M) ep
+        ∙ ap (λ q. symbol inp S.rc S.lz (length h - ws) q M) pe
+        ∙ ap (λ m. symbol inp S.rc S.lz (length h - ws) (prev_of h ws) m) me in
+    let fs : suc (f - 1) ≡ f = omega (I.5.1, lt) in
+    let E1 : run inp ws dict known.args.want known.args.want known.args.rc.old known.args.lz.old (take known.args.d0 known.args.out.old)
+           ≡ run inp ws dict (suc (f - 1)) S.left S.rc S.lz h =
+        I.5.2 ∙ ap (λ g. run inp ws dict g S.left S.rc S.lz h) (sym fs) in
+    let F2 = known.fields_of-lz-2 in
+    let r2e : B1.r0 ≡ F2.r0 = ap pr F2.is in
+    let t1 : B1.r0 < length h - ws = omega (r2e, lh, known.if-r0-d-then-y-eq1.is) in
+    let t2 : B1.r0 < dict = omega (r2e, known.if-r0-dict.is) in
+    let t3 : S.left < R.1 = omega (known.l.is, known.if-l-left.is) in
+    let RR = E1 ∙ run-long inp ws dict (f - 1) S.left S.rc S.lz h y lt np (sym YE) known.if-y-eq1.is t1 t2 t3 in
+    subst (λ r. ran r 3 known.args.rc.new known.args.lz.new (take d known.args.out.new)) (sym RR) refl
+
+pub lzma-run-returns-then-past-clause-ran {𝓁} : lzma-run-returns-then-past-clause-ran-goal {𝓁}
+lzma-run-returns-then-past-clause-ran known =
+    let S = known.syms in
+    let I = S.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let h : List ℕ = take S.d S.out in
+    let f : ℕ = I.5.0 in
+    let lt : 0 < S.left = known.syms-test.is in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let pp : S.rc.3 ≡ true = ap p3 known.fields_of-rc.is ∙ known.if-past.is in
+    let fs : suc (f - 1) ≡ f = omega (I.5.1, lt) in
+    let RR = I.5.2 ∙ ap (λ g. run inp ws dict g S.left S.rc S.lz h) (sym fs) ∙ run-cut inp ws dict (f - 1) S.left S.rc S.lz h lt pp in
+    subst (λ r. ran r 4 known.args.rc.new known.args.lz.new (take S.d known.args.out.new)) (sym RR) refl
+
+pub lzma-run-returns-else-y-eq1-clause-ran {𝓁} : lzma-run-returns-else-y-eq1-clause-ran-goal {𝓁}
+lzma-run-returns-else-y-eq1-clause-ran known =
+    let S = known.syms in
+    let I = S.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let d : ℕ = S.d in
+    let o : List ℕ = S.out in
+    let h : List ℕ = take d o in
+    let f : ℕ = I.5.0 in
+    let lt : 0 < S.left = known.syms-test.is in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : S.rc.3 ≡ false = ap p3 known.fields_of-rc.is ∙ known.if-past.is in
+    let le : d ≤ length o = omega (I.2, I.3) in
+    let lh : length h ≡ d = grind (lengths, le) in
+    let pr : Lz → ℕ = λ z. z.r0 in
+    let F = known.fields_of-lz in
+    let r0e : S.lz.r0 ≡ F.r0 = ap pr F.is in
+    let P : ℕ = known.if-d-ws.prev in
+    let M : ℕ = known.if-r0-d.mb in
+    let pc : ((ws < d) × (get_or o (d - 1) 0 ≡ P)) ⊎ ((d ≤ ws) × (P ≡ 0)) = elim known.if-d-ws.branch [
+      | inl way ↦ inl (way.if-d-ws.is, elem-or o (d - 1) way.element-out.value way.element-out.is ∙ sym way.prev.is ∙ sym way.prev-is)
+      | inr way ↦ inr (way.if-d-ws.is, way.prev-is)
+      ] in
+    let mc : ((F.r0 < d) × (get_or o (d - 1 - F.r0) 0 ≡ M)) ⊎ ((d ≤ F.r0) × (M ≡ 0)) = elim known.if-r0-d.branch [
+      | inl way ↦ inl (way.if-r0-d.is, elem-or o (d - 1 - F.r0) way.element-out.value way.element-out.is ∙ sym way.mb.is ∙ sym way.mb-is)
+      | inr way ↦ inr (way.if-r0-d.is, way.mb-is)
+      ] in
+    let pe : P ≡ prev_of h ws = prev-fact o ws d P le pc in
+    let me : M ≡ mb_of h S.lz.r0 = mb-fact o F.r0 d M le mc ∙ ap (λ r. mb_of h r) (sym r0e) in
+    let R = known.symbol-y.result in
+    let B1 : Lz = known.borrow-symbol.new in
+    let y : Sym = (R.0, R.1, known.borrow-symbol-2.new, B1) in
+    let ep : d - ws ≡ length h - ws = ap (λ x. x - ws) (sym lh) in
+    let YE : y ≡ symbol inp S.rc S.lz (length h - ws) (prev_of h ws) (mb_of h S.lz.r0) =
+        known.symbol-y.ensures.value
+        ∙ ap (λ p. symbol inp S.rc S.lz p P M) ep
+        ∙ ap (λ q. symbol inp S.rc S.lz (length h - ws) q M) pe
+        ∙ ap (λ m. symbol inp S.rc S.lz (length h - ws) (prev_of h ws) m) me in
+    let fs : suc (f - 1) ≡ f = omega (I.5.1, lt) in
+    let E1 : run inp ws dict known.args.want known.args.want known.args.rc.old known.args.lz.old (take known.args.d0 known.args.out.old)
+           ≡ run inp ws dict (suc (f - 1)) S.left S.rc S.lz h =
+        I.5.2 ∙ ap (λ g. run inp ws dict g S.left S.rc S.lz h) (sym fs) in
+    let F2 = known.fields_of-lz-2 in
+    let r2e : B1.r0 ≡ F2.r0 = ap pr F2.is in
+    let RR = E1 ∙ run-mark inp ws dict (f - 1) S.left S.rc S.lz h y lt np (sym YE) known.if-y-eq0.is known.if-y-eq1.is in
+    subst (λ r. ran r 1 known.args.rc.new known.args.lz.new (take d known.args.out.new)) (sym RR)
+      (refl, known.end-rc, known.end-lz, ap (λ x. take d x) known.end-out)
+
+pub lzma-run-returns-clause-ran {𝓁} : lzma-run-returns-clause-ran-goal {𝓁}
+lzma-run-returns-clause-ran known =
+    let S = known.syms in
+    let I = S.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let h : List ℕ = take S.d S.out in
+    let z0 : S.left ≡ 0 = omega (known.syms-test.is) in
+    let RR = I.5.2 ∙ ap (λ x. run inp ws dict I.5.0 x S.rc S.lz h) z0 ∙ run-done inp ws dict I.5.0 S.rc S.lz h in
+    subst (λ r. ran r 0 known.args.rc.new known.args.lz.new (take S.d known.args.out.new)) (sym RR)
+      (refl, known.end-rc, known.end-lz, ap (λ x. take S.d x) known.end-out)
+
+-- ---- Bytes, the start of the range decoder, the end of a stream
+
+pub le32-returns {𝓁} : le32-returns-goal {𝓁}
+le32-returns known =
+    let inp : List ℕ = known.args.inp.now in
+    let i : ℕ = known.args.i in
+    let a0 = elem-or inp i known.element-inp.value known.element-inp.is in
+    let a1 = elem-or inp (i + 1) known.element-inp-2.value known.element-inp-2.is in
+    let a2 : get_or inp (i + 1 + 1) 0 ≡ known.element-inp-3.value = ap (λ k. get_or inp k 0) (omega) ∙ elem-or inp (i + 2) known.element-inp-3.value known.element-inp-3.is in
+    let a3 : get_or inp (i + 1 + 1 + 1) 0 ≡ known.element-inp-4.value = ap (λ k. get_or inp k 0) (omega) ∙ elem-or inp (i + 3) known.element-inp-4.value known.element-inp-4.is in
+    let e : le_n inp i 4 ≡ get_or inp i 0 + 256 * (get_or inp (i + 1) 0 + 256 * (get_or inp (i + 1 + 1) 0 + 256 * (get_or inp (i + 1 + 1 + 1) 0 + 256 * 0))) = refl in
+    sym (e ∙ omega (a0, a1, a2, a3))
+
+pub rc-impl-Rc-init-returns-then-code-eq4294967295 {𝓁} : rc-impl-Rc-init-returns-then-code-eq4294967295-goal {𝓁}
+rc-impl-Rc-init-returns-then-code-eq4294967295 known =
+    let inp : List ℕ = known.args.inp.now in
+    let t1 : ltb (length inp) 5 ≡ false = (ltb-eq-false_iff (length inp) 5).1 (omega (known.len.ensures.value, known.if-len-lt5.is)) in
+    let z0 : get_or inp 0 0 ≡ 0 = elem-or inp 0 known.element-inp.value known.element-inp.is ∙ known.if-inp-ne0.is in
+    let b : be32 inp ≡ known.code.result = grind (known.code.is,
+      elem-or inp 1 known.element-inp-2.value known.element-inp-2.is, elem-or inp 2 known.element-inp-3.value known.element-inp-3.is,
+      elem-or inp 3 known.element-inp-4.value known.element-inp-4.is, elem-or inp 4 known.element-inp-5.value known.element-inp-5.is) in
+    let t3 : eqb (be32 inp) 4294967295 ≡ true = (eqb-eq-true_iff (be32 inp) 4294967295).1 (b ∙ known.if-code-eq4294967295.is) in
+    sym (rw (t1, z0, t3) refl)
+
+pub rc-impl-Rc-init-returns {𝓁} : rc-impl-Rc-init-returns-goal {𝓁}
+rc-impl-Rc-init-returns known =
+    let inp : List ℕ = known.args.inp.now in
+    let t1 : ltb (length inp) 5 ≡ false = (ltb-eq-false_iff (length inp) 5).1 (omega (known.len.ensures.value, known.if-len-lt5.is)) in
+    let z0 : get_or inp 0 0 ≡ 0 = elem-or inp 0 known.element-inp.value known.element-inp.is ∙ known.if-inp-ne0.is in
+    let b : be32 inp ≡ known.code.result = grind (known.code.is,
+      elem-or inp 1 known.element-inp-2.value known.element-inp-2.is, elem-or inp 2 known.element-inp-3.value known.element-inp-3.is,
+      elem-or inp 3 known.element-inp-4.value known.element-inp-4.is, elem-or inp 4 known.element-inp-5.value known.element-inp-5.is) in
+    let t3 : eqb (be32 inp) 4294967295 ≡ false = (eqb-eq-false_iff (be32 inp) 4294967295).1 (λ q. known.if-code-eq4294967295.is (sym b ∙ q)) in
+    sym (rw (t1, z0, t3, b) refl)
+
+pub lzma-next-returns {𝓁} : lzma-next-returns-goal {𝓁}
+lzma-next-returns known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.now in
+    let ws : ℕ = known.args.ws in
+    let d : ℕ = known.args.d in
+    let le : d ≤ length o = known.requires.1 in
+    let pr : Lz → ℕ = λ z. z.r0 in
+    let F = known.fields_of-lz in
+    let r0e : known.args.lz.old.r0 ≡ F.r0 = ap pr F.is in
+    let P : ℕ = known.if-d-ws.prev in
+    let M : ℕ = known.if-r0-d.mb in
+    let pc : ((ws < d) × (get_or o (d - 1) 0 ≡ P)) ⊎ ((d ≤ ws) × (P ≡ 0)) = elim known.if-d-ws.branch [
+      | inl way ↦ inl (way.if-d-ws.is, elem-or o (d - 1) way.element-out.value way.element-out.is ∙ sym way.prev.is ∙ sym way.prev-is)
+      | inr way ↦ inr (way.if-d-ws.is, way.prev-is)
+      ] in
+    let mc : ((F.r0 < d) × (get_or o (d - 1 - F.r0) 0 ≡ M)) ⊎ ((d ≤ F.r0) × (M ≡ 0)) = elim known.if-r0-d.branch [
+      | inl way ↦ inl (way.if-r0-d.is, elem-or o (d - 1 - F.r0) way.element-out.value way.element-out.is ∙ sym way.mb.is ∙ sym way.mb-is)
+      | inr way ↦ inr (way.if-r0-d.is, way.mb-is)
+      ] in
+    let H : List ℕ = take d o in
+    let pe : P ≡ prev_of H ws = prev-fact o ws d P le pc in
+    let me : M ≡ mb_of H known.args.lz.old.r0 = mb-fact o F.r0 d M le mc ∙ ap (λ r. mb_of H r) (sym r0e) in
+    let s0 : Coder = known.args.rc.old in
+    let z0 : Lz = known.args.lz.old in
+    known.symbol.ensures.value
+    ∙ ap (λ q. symbol inp s0 z0 (d - ws) q M) pe
+    ∙ ap (λ m. symbol inp s0 z0 (d - ws) (prev_of H ws) m) me
+
+pub impl-LzmaReader-read-returns {𝓁} : impl-LzmaReader-read-returns-goal {𝓁}
+impl-LzmaReader-read-returns known =
+    let out = known.args.self.old.out in
+    let pos = known.args.self.old.pos in
+    let n = known.if-len-left.n in
+    let piece : drop pos (take (pos + n) out) ≡ take n (drop pos out) =
+        drop-take pos (pos + n) out ∙ ap (λ k. take k (drop pos out)) (omega) in
+    grind (piece)
+
+pub impl-XzReader-read-returns {𝓁} : impl-XzReader-read-returns-goal {𝓁}
+impl-XzReader-read-returns known =
+    let out = known.args.self.old.out in
+    let pos = known.args.self.old.pos in
+    let n = known.if-len-left.n in
+    let piece : drop pos (take (pos + n) out) ≡ take n (drop pos out) =
+        drop-take pos (pos + n) out ∙ ap (λ k. take k (drop pos out)) (omega) in
+    grind (piece)
+
+pub impl-Lzma2Reader-read-returns {𝓁} : impl-Lzma2Reader-read-returns-goal {𝓁}
+impl-Lzma2Reader-read-returns known =
+    let out = known.args.self.old.out in
+    let pos = known.args.self.old.pos in
+    let n = known.if-len-left.n in
+    let piece : drop pos (take (pos + n) out) ≡ take n (drop pos out) =
+        drop-take pos (pos + n) out ∙ ap (λ k. take k (drop pos out)) (omega) in
+    grind (piece)
+
+pub lzma-finish-returns-then-past-2 {𝓁} : lzma-finish-returns-then-past-2-goal {𝓁}
+lzma-finish-returns-then-past-2 known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.now in
+    let ws : ℕ = known.args.ws in
+    let d : ℕ = known.args.d in
+    let kn : Bool = known.args.known in
+    let s0 : Coder = known.args.rc.old in
+    let z0 : Lz = known.args.lz.old in
+    let H : List ℕ = take d o in
+    let F = known.fields_of-rc in
+    let p1 : Coder → ℕ = λ c. c.1 in
+    let p2 : Coder → ℕ = λ c. c.2 in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : s0.3 ≡ false = ap p3 F.is ∙ known.if-past.is in
+    let kf : (kn && eqb s0.1 0) ≡ false = elim known.not-then-known.branch [
+      | inl way ↦ rw way.if-known.is refl
+      | inr way ↦ rw (way.if-known.is, (eqb-eq-false_iff s0.1 0).1 (λ q. way.if-code-eq0.is (sym (ap p1 F.is) ∙ q))) refl
+      ] in
+    let lH : length H ≡ d = grind (lengths, known.requires.1) in
+    let R = known.next-y.result in
+    let rc2 : Coder = known.borrow-next-then-st-eq0.new in
+    let y : Sym = (R.0, R.1, rc2, known.args.lz.new) in
+    let YE : y ≡ symbol inp s0 z0 (length H - ws) (prev_of H ws) (mb_of H z0.r0) =
+        known.next-y.ensures.value ∙ ap (λ p. symbol inp s0 z0 p (prev_of H ws) (mb_of H z0.r0)) (ap (λ x. x - ws) (sym lH)) in
+    let FY = fin-ok-y inp ws kn s0 z0 H y np kf (sym YE) in
+    let F2 = known.fields_of-rc-2 in
+    let y2 : eqb R.0 2 ≡ true = (eqb-eq-true_iff R.0 2).1 known.if-y-eq2.is in
+    let c3 : rc2.3 ≡ true = ap p3 F2.is ∙ known.if-past-then-y-eq2.is in
+    let G : fin inp ws kn (ok s0 z0 H) ≡ Err Eof = FY ∙ rw (y2, c3) refl in
+    let r : Result (ℕ × ℕ) Error = Err Eof in
+    fin-of-ok inp ws kn known.args.st s0 z0 H r o known.if-st-eq0.is (rw G refl)
+
+pub lzma-finish-returns-then-code-eq0-2 {𝓁} : lzma-finish-returns-then-code-eq0-2-goal {𝓁}
+lzma-finish-returns-then-code-eq0-2 known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.now in
+    let ws : ℕ = known.args.ws in
+    let d : ℕ = known.args.d in
+    let kn : Bool = known.args.known in
+    let s0 : Coder = known.args.rc.old in
+    let z0 : Lz = known.args.lz.old in
+    let H : List ℕ = take d o in
+    let F = known.fields_of-rc in
+    let p1 : Coder → ℕ = λ c. c.1 in
+    let p2 : Coder → ℕ = λ c. c.2 in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : s0.3 ≡ false = ap p3 F.is ∙ known.if-past.is in
+    let kf : (kn && eqb s0.1 0) ≡ false = elim known.not-then-known.branch [
+      | inl way ↦ rw way.if-known.is refl
+      | inr way ↦ rw (way.if-known.is, (eqb-eq-false_iff s0.1 0).1 (λ q. way.if-code-eq0.is (sym (ap p1 F.is) ∙ q))) refl
+      ] in
+    let lH : length H ≡ d = grind (lengths, known.requires.1) in
+    let R = known.next-y.result in
+    let rc2 : Coder = known.borrow-next-then-st-eq0.new in
+    let y : Sym = (R.0, R.1, rc2, known.args.lz.new) in
+    let YE : y ≡ symbol inp s0 z0 (length H - ws) (prev_of H ws) (mb_of H z0.r0) =
+        known.next-y.ensures.value ∙ ap (λ p. symbol inp s0 z0 p (prev_of H ws) (mb_of H z0.r0)) (ap (λ x. x - ws) (sym lH)) in
+    let FY = fin-ok-y inp ws kn s0 z0 H y np kf (sym YE) in
+    let F2 = known.fields_of-rc-2 in
+    let y2 : eqb R.0 2 ≡ true = (eqb-eq-true_iff R.0 2).1 known.if-y-eq2.is in
+    let c3 : rc2.3 ≡ false = ap p3 F2.is ∙ known.if-past-then-y-eq2.is in
+    let c1 : eqb rc2.1 0 ≡ true = (eqb-eq-true_iff rc2.1 0).1 (ap p1 F2.is ∙ known.if-code-eq0-then-y-eq2.is) in
+    let G : fin inp ws kn (ok s0 z0 H) ≡ Ok (H, rc2.2) = FY ∙ rw (y2, c3, c1) refl in
+    let r : Result (ℕ × ℕ) Error = Ok (d, F2.pos) in
+    fin-of-ok inp ws kn known.args.st s0 z0 H r o known.if-st-eq0.is (rw G (refl, sym (ap p2 F2.is)))
+
+pub lzma-finish-returns-then-y-eq2 {𝓁} : lzma-finish-returns-then-y-eq2-goal {𝓁}
+lzma-finish-returns-then-y-eq2 known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.now in
+    let ws : ℕ = known.args.ws in
+    let d : ℕ = known.args.d in
+    let kn : Bool = known.args.known in
+    let s0 : Coder = known.args.rc.old in
+    let z0 : Lz = known.args.lz.old in
+    let H : List ℕ = take d o in
+    let F = known.fields_of-rc in
+    let p1 : Coder → ℕ = λ c. c.1 in
+    let p2 : Coder → ℕ = λ c. c.2 in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : s0.3 ≡ false = ap p3 F.is ∙ known.if-past.is in
+    let kf : (kn && eqb s0.1 0) ≡ false = elim known.not-then-known.branch [
+      | inl way ↦ rw way.if-known.is refl
+      | inr way ↦ rw (way.if-known.is, (eqb-eq-false_iff s0.1 0).1 (λ q. way.if-code-eq0.is (sym (ap p1 F.is) ∙ q))) refl
+      ] in
+    let lH : length H ≡ d = grind (lengths, known.requires.1) in
+    let R = known.next-y.result in
+    let rc2 : Coder = known.borrow-next-then-st-eq0.new in
+    let y : Sym = (R.0, R.1, rc2, known.args.lz.new) in
+    let YE : y ≡ symbol inp s0 z0 (length H - ws) (prev_of H ws) (mb_of H z0.r0) =
+        known.next-y.ensures.value ∙ ap (λ p. symbol inp s0 z0 p (prev_of H ws) (mb_of H z0.r0)) (ap (λ x. x - ws) (sym lH)) in
+    let FY = fin-ok-y inp ws kn s0 z0 H y np kf (sym YE) in
+    let F2 = known.fields_of-rc-2 in
+    let y2 : eqb R.0 2 ≡ true = (eqb-eq-true_iff R.0 2).1 known.if-y-eq2.is in
+    let c3 : rc2.3 ≡ false = ap p3 F2.is ∙ known.if-past-then-y-eq2.is in
+    let c1 : eqb rc2.1 0 ≡ false = (eqb-eq-false_iff rc2.1 0).1 (λ q. known.if-code-eq0-then-y-eq2.is (sym (ap p1 F2.is) ∙ q)) in
+    let G : fin inp ws kn (ok s0 z0 H) ≡ Err Data = FY ∙ rw (y2, c3, c1) refl in
+    let r : Result (ℕ × ℕ) Error = Err Data in
+    fin-of-ok inp ws kn known.args.st s0 z0 H r o known.if-st-eq0.is (rw G refl)
+
+pub lzma-finish-returns-then-known {𝓁} : lzma-finish-returns-then-known-goal {𝓁}
+lzma-finish-returns-then-known known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.now in
+    let ws : ℕ = known.args.ws in
+    let d : ℕ = known.args.d in
+    let kn : Bool = known.args.known in
+    let s0 : Coder = known.args.rc.old in
+    let z0 : Lz = known.args.lz.old in
+    let H : List ℕ = take d o in
+    let F = known.fields_of-rc in
+    let p1 : Coder → ℕ = λ c. c.1 in
+    let p2 : Coder → ℕ = λ c. c.2 in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : s0.3 ≡ false = ap p3 F.is ∙ known.if-past.is in
+    let kf : (kn && eqb s0.1 0) ≡ false = elim known.not-then-known.branch [
+      | inl way ↦ rw way.if-known.is refl
+      | inr way ↦ rw (way.if-known.is, (eqb-eq-false_iff s0.1 0).1 (λ q. way.if-code-eq0.is (sym (ap p1 F.is) ∙ q))) refl
+      ] in
+    let lH : length H ≡ d = grind (lengths, known.requires.1) in
+    let R = known.next-y.result in
+    let rc2 : Coder = known.borrow-next-then-st-eq0.new in
+    let y : Sym = (R.0, R.1, rc2, known.args.lz.new) in
+    let YE : y ≡ symbol inp s0 z0 (length H - ws) (prev_of H ws) (mb_of H z0.r0) =
+        known.next-y.ensures.value ∙ ap (λ p. symbol inp s0 z0 p (prev_of H ws) (mb_of H z0.r0)) (ap (λ x. x - ws) (sym lH)) in
+    let FY = fin-ok-y inp ws kn s0 z0 H y np kf (sym YE) in
+    let F2 = known.fields_of-rc-2 in
+    let y2 : eqb R.0 2 ≡ false = (eqb-eq-false_iff R.0 2).1 known.if-y-eq2.is in
+    let G : fin inp ws kn (ok s0 z0 H) ≡ Err Data = FY ∙ rw (y2, known.if-known-then-st-eq0.is) refl in
+    let r : Result (ℕ × ℕ) Error = Err Data in
+    fin-of-ok inp ws kn known.args.st s0 z0 H r o known.if-st-eq0.is (rw G refl)
+
+pub lzma-finish-returns-then-st-eq0 {𝓁} : lzma-finish-returns-then-st-eq0-goal {𝓁}
+lzma-finish-returns-then-st-eq0 known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.now in
+    let ws : ℕ = known.args.ws in
+    let d : ℕ = known.args.d in
+    let kn : Bool = known.args.known in
+    let s0 : Coder = known.args.rc.old in
+    let z0 : Lz = known.args.lz.old in
+    let H : List ℕ = take d o in
+    let F = known.fields_of-rc in
+    let p1 : Coder → ℕ = λ c. c.1 in
+    let p2 : Coder → ℕ = λ c. c.2 in
+    let p3 : Coder → Bool = λ c. c.3 in
+    let np : s0.3 ≡ false = ap p3 F.is ∙ known.if-past.is in
+    let kf : (kn && eqb s0.1 0) ≡ false = elim known.not-then-known.branch [
+      | inl way ↦ rw way.if-known.is refl
+      | inr way ↦ rw (way.if-known.is, (eqb-eq-false_iff s0.1 0).1 (λ q. way.if-code-eq0.is (sym (ap p1 F.is) ∙ q))) refl
+      ] in
+    let lH : length H ≡ d = grind (lengths, known.requires.1) in
+    let R = known.next-y.result in
+    let rc2 : Coder = known.borrow-next-then-st-eq0.new in
+    let y : Sym = (R.0, R.1, rc2, known.args.lz.new) in
+    let YE : y ≡ symbol inp s0 z0 (length H - ws) (prev_of H ws) (mb_of H z0.r0) =
+        known.next-y.ensures.value ∙ ap (λ p. symbol inp s0 z0 p (prev_of H ws) (mb_of H z0.r0)) (ap (λ x. x - ws) (sym lH)) in
+    let FY = fin-ok-y inp ws kn s0 z0 H y np kf (sym YE) in
+    let F2 = known.fields_of-rc-2 in
+    let y2 : eqb R.0 2 ≡ false = (eqb-eq-false_iff R.0 2).1 known.if-y-eq2.is in
+    let G : fin inp ws kn (ok s0 z0 H) ≡ Err Limit = FY ∙ rw (y2, known.if-known-then-st-eq0.is) refl in
+    let r : Result (ℕ × ℕ) Error = Err Limit in
+    fin-of-ok inp ws kn known.args.st s0 z0 H r o known.if-st-eq0.is (rw G refl)
+
+-- ---- LZMA2
+
+pub lzma2-byte-returns {𝓁} : lzma2-byte-returns-goal {𝓁}
+lzma2-byte-returns known =
+    let inp : List ℕ = known.args.inp.now in
+    let i : ℕ = known.args.i in
+    elim known.if-i-len.branch [
+    | inl way ↦ way.value-is ∙ sym (elem-or inp i way.element-inp.value way.element-inp.is)
+    | inr way ↦ way.value-is ∙ sym (get_or-eq_default inp 0 {n = i} (omega (way.if-i-len.is, known.len.ensures.value)))
+    ]
+
+pub lzma2-put-returns {𝓁} : lzma2-put-returns-goal {𝓁}
+lzma2-put-returns known =
+    let o : List ℕ = known.args.out.old in
+    let d : ℕ = known.args.d in
+    let s : List ℕ = known.args.src.now in
+    let n : ℕ = known.len-n.result in
+    let L = known.index.ensures.value in
+    let ne : n ≡ length s = known.len-n.ensures.value in
+    let tt : take d (take (d + n) o) ≡ take d o = take-take d (d + n) o ∙ ap (λ k. take k o) (omega) in
+    let W : known.args.out.new ≡ (take d (take (d + n) o) ++ known.index.result.new) ++ drop (d + n) o = known.end-out ∙ L.1 in
+    W ∙ rw (tt, known.copy_from_slice.ensures.value, ne, append_assoc) refl
+
+pub lzma2-step-returns-then-kind-eq1 {𝓁} : lzma2-step-returns-then-kind-eq1-goal {𝓁}
+lzma2-step-returns-then-kind-eq1 known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.old in
+    let d : ℕ = known.args.d in
+    let k : Hdr = known.args.k in
+    let F = known.fields_of-k in
+    let pk : Hdr → ℕ = λ x. x.kind in
+    let pu : Hdr → ℕ = λ x. x.u in
+    let ps : Hdr → ℕ = λ x. x.start in
+    let ku : k.u ≡ F.u = ap pu F.is in
+    let kst : k.start ≡ F.start = ap ps F.is in
+    let k1 : k.kind ≡ 1 = ap pk F.is ∙ known.if-kind-eq1.is in
+    let h : List ℕ = take d o in
+    let src : List ℕ = known.index.result.now in
+    let R = known.requires in
+    let fit : F.start + F.u ≤ length inp = omega (R.2 k1, ku, kst) in
+    let SE : src ≡ take F.u (drop F.start inp) =
+        let m1 : F.start + F.u - F.start ≡ F.u = omega in
+        known.index.ensures.value ∙ drop-take F.start (F.start + F.u) inp ∙ ap (λ m. take m (drop F.start inp)) m1 in
+    let ls : length src ≡ F.u = rw SE (grind (lengths, fit)) in
+    let lh : length h ≡ d = grind (lengths, R.5, ku) in
+    let ON : one inp known.args.dict k known.args.ws known.args.lz.old h ≡ Ok (known.args.lz.old, h ++ take F.u (drop F.start inp)) =
+        one-raw inp known.args.dict k known.args.ws known.args.lz.old h k1 ∙ rw (ku, kst) refl in
+    let O2 : known.args.out.new ≡ h ++ src ++ drop (d + length src) o = known.end-out ∙ known.put.ensures.value in
+    let TK : take (d + F.u) known.args.out.new ≡ h ++ take F.u (drop F.start inp) =
+        ap (λ x. take (d + F.u) x) O2 ∙ take-put h src (drop (d + length src) o) (d + F.u) (omega (lh, ls)) ∙ ap (λ x. h ++ x) SE in
+    let LN : d + F.u ≤ length known.args.out.new = omega (R.5, ku, known.borrow-put.length, known.end-out) in
+    let r : Result ℕ Error = Ok (d + F.u) in
+    subst (λ x. chunk_got x r known.args.lz.new known.args.out.new) (sym ON) (known.end-lz, TK, LN)
+
+pub lzma2-step-returns {𝓁} : lzma2-step-returns-goal {𝓁}
+lzma2-step-returns known =
+    let inp : List ℕ = known.args.inp.now in
+    let o : List ℕ = known.args.out.old in
+    let d : ℕ = known.args.d in
+    let ws : ℕ = known.args.ws in
+    let dict : ℕ = known.args.dict in
+    let z : Lz = known.args.lz.old in
+    let k : Hdr = known.args.k in
+    let F = known.fields_of-k in
+    let pk : Hdr → ℕ = λ x. x.kind in
+    let pc : Hdr → ℕ = λ x. x.c in
+    let ps : Hdr → ℕ = λ x. x.start in
+    let kc : k.c ≡ F.c = ap pc F.is in
+    let kst : k.start ≡ F.start = ap ps F.is in
+    let k1 : k.kind ≢ 1 = λ q. known.if-kind-eq1.is (sym (ap pk F.is) ∙ q) in
+    let h : List ℕ = take d o in
+    let sub : List ℕ = known.index-2.result.now in
+    let SE : sub ≡ take k.c (drop k.start inp) =
+        let m1 : F.start + F.c - F.start ≡ F.c = omega in
+        let t1 : take (F.start + F.c - F.start) (drop F.start inp) ≡ take k.c (drop k.start inp) = rw (m1, kc, kst) refl in
+        known.index-2.ensures.value ∙ drop-take F.start (F.start + F.c) inp ∙ t1 in
+    let mid : Lz = known.borrow-renew.new in
+    let RN : mid ≡ renew z k = known.renew.ensures.value in
+    let pu : Hdr → ℕ = λ x. x.u in
+    let ku : k.u ≡ F.u = ap pu F.is in
+    let OE : one inp dict k ws z h ≡ lchunk sub ws dict mid h F.u =
+        one-lz inp dict k ws z h k1 ∙ ap (λ s. lchunk s ws dict (renew z k) h k.u) (sym SE)
+        ∙ ap (λ m. lchunk sub ws dict m h k.u) (sym RN) ∙ ap (λ u. lchunk sub ws dict mid h u) ku in
+    let CV = known.chunk.ensures.value in
+    subst (λ x. chunk_got x known.chunk.result known.args.lz.new known.args.out.new) (sym OE)
+      (subst (λ x. chunk_got (lchunk sub ws dict mid h F.u) known.chunk.result known.args.lz.new x) (sym known.end-out) CV)
+
+pub lzma2-lzma2-returns-in-Err {𝓁} : lzma2-lzma2-returns-in-Err-goal {𝓁}
+lzma2-lzma2-returns-in-Err known =
+    let C = known.chunks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let h : List ℕ = take C.d C.out in
+    let e : Error = known.in-Err.field-0 in
+    let HE : hdr_of inp C.at C.nr C.np ≡ Err e = sym known.hdr.ensures.value ∙ known.in-Err.is in
+    let E = I.5.2 ∙ lz2-err inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) e (omega (I.3, I.5.1)) HE in
+    let r : Result (ℕ × ℕ) Error = Err e in
+    subst (λ x. got x r known.args.out.new) (sym E) refl
+
+pub lzma2-lzma2-returns-then-kind-eq0 {𝓁} : lzma2-lzma2-returns-then-kind-eq0-goal {𝓁}
+lzma2-lzma2-returns-then-kind-eq0 known =
+    let C = known.chunks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let h : List ℕ = take C.d C.out in
+    let k : Hdr = known.in-Ok.field-0 in
+    let pk : Hdr → ℕ = λ x. x.kind in
+    let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
+    let k0 : k.kind ≡ 0 = ap pk known.fields_of-k.is ∙ known.if-kind-eq0.is in
+    let E = I.5.2 ∙ lz2-end inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) k (omega (I.3, I.5.1)) HE k0 in
+    let r : Result (ℕ × ℕ) Error = Ok (C.d, C.at + 1) in
+    subst (λ x. got x r known.args.out.new) (sym E) (ap (λ o. take C.d o) known.end-out, refl)
+
+pub lzma2-lzma2-returns-then-len-d {𝓁} : lzma2-lzma2-returns-then-len-d-goal {𝓁}
+lzma2-lzma2-returns-then-len-d known =
+    let C = known.chunks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let h : List ℕ = take C.d C.out in
+    let k : Hdr = known.in-Ok.field-0 in
+    let F = known.fields_of-k in
+    let pk : Hdr → ℕ = λ x. x.kind in
+    let pu : Hdr → ℕ = λ x. x.u in
+    let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
+    let k0 : k.kind ≢ 0 = λ q. known.if-kind-eq0.is (sym (ap pk F.is) ∙ q) in
+    let lh : length h ≡ C.d = grind (lengths, I.1) in
+    let lt : length known.args.out.old < length h + k.u = omega (lh, I.2, ap pu F.is, known.if-len-d.is, known.len.ensures.value) in
+    let E = I.5.2 ∙ lz2-limit inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) k (omega (I.3, I.5.1)) HE k0 lt in
+    let r : Result (ℕ × ℕ) Error = Err Limit in
+    subst (λ x. got x r known.args.out.new) (sym E) refl
+
+pub lzma2-lzma2-returns-in-Err-2 {𝓁} : lzma2-lzma2-returns-in-Err-2-goal {𝓁}
+lzma2-lzma2-returns-in-Err-2 known =
+    let C = known.chunks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let dm : ℕ = known.if-dict-lt4096.dmax in
+    let h : List ℕ = take C.d C.out in
+    let k : Hdr = known.in-Ok.field-0 in
+    let F = known.fields_of-k in
+    let pk : Hdr → ℕ = λ x. x.kind in
+    let pu : Hdr → ℕ = λ x. x.u in
+    let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
+    let k0 : k.kind ≢ 0 = λ q. known.if-kind-eq0.is (sym (ap pk F.is) ∙ q) in
+    let lh : length h ≡ C.d = grind (lengths, I.1) in
+    let le : length h + k.u ≤ length known.args.out.old = omega (lh, I.2, ap pu F.is, known.if-len-d.is, known.len.ensures.value) in
+    let e : Error = known.in-Err-step.field-0 in
+    let W : known.window-ws.result ≡ cond k.reset (length h) C.ws = known.window-ws.ensures.value ∙ ap (λ w. cond k.reset w C.ws) (sym lh) in
+    let r2 : Result ℕ Error = Err e in
+    let SV : chunk_got (one inp dm k known.window-ws.result C.lz h) r2 known.borrow-step.new known.borrow-step-2.new =
+        subst (λ x. chunk_got (one inp dm k known.window-ws.result C.lz h) x known.borrow-step.new known.borrow-step-2.new)
+          known.in-Err-step.is known.step.ensures.value in
+    let OE : one inp dm k (cond k.reset (length h) C.ws) C.lz h ≡ Err e =
+        ap (λ w. one inp dm k w C.lz h) (sym W) ∙ cg-err (one inp dm k known.window-ws.result C.lz h) e known.borrow-step.new known.borrow-step-2.new SV in
+    let E = I.5.2 ∙ lz2-one-err inp dm I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) k e (omega (I.3, I.5.1)) HE k0 le OE in
+    let r : Result (ℕ × ℕ) Error = Err e in
+    subst (λ x. got x r known.args.out.new) (sym E) refl
+
+pub lzma2-lzma2-chunks-preserved {𝓁} : lzma2-lzma2-chunks-preserved-goal {𝓁}
+lzma2-lzma2-chunks-preserved known =
+    let C = known.chunks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let dm : ℕ = known.if-dict-lt4096.dmax in
+    let lim : ℕ = length known.args.out.old in
+    let h : List ℕ = take C.d C.out in
+    let k : Hdr = known.in-Ok.field-0 in
+    let F = known.fields_of-k in
+    let pk : Hdr → ℕ = λ x. x.kind in
+    let pu : Hdr → ℕ = λ x. x.u in
+    let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
+    let SZ = known.hdr.ensures.sizes k known.in-Ok.is in
+    let k0 : k.kind ≢ 0 = λ q. known.if-kind-eq0.is (sym (ap pk F.is) ∙ q) in
+    let lh : length h ≡ C.d = grind (lengths, I.1) in
+    let le : length h + k.u ≤ lim = omega (lh, I.2, ap pu F.is, known.if-len-d.is, known.len.ensures.value) in
+    let n : ℕ = known.in-Ok-step.field-0 in
+    let o2 : List ℕ = known.borrow-step-2.new in
+    let z2 : Lz = known.borrow-step.new in
+    let W : known.window-ws.result ≡ cond k.reset (length h) C.ws = known.window-ws.ensures.value ∙ ap (λ w. cond k.reset w C.ws) (sym lh) in
+    let r2 : Result ℕ Error = Ok n in
+    let SV : chunk_got (one inp dm k known.window-ws.result C.lz h) r2 z2 o2 =
+        subst (λ x. chunk_got (one inp dm k known.window-ws.result C.lz h) x z2 o2) known.in-Ok-step.is known.step.ensures.value in
+    let G = cg-ok (one inp dm k known.window-ws.result C.lz h) n z2 o2 SV in
+    let p : Lz × List ℕ = G.0 in
+    let OE : one inp dm k (cond k.reset (length h) C.ws) C.lz h ≡ Ok p = ap (λ w. one inp dm k w C.lz h) (sym W) ∙ G.1 in
+    let f : ℕ = I.5.0 in
+    let at2 : ℕ = known.next_at-at.result in
+    let AT : at2 ≡ next_at k = known.next_at-at.ensures.value in
+    let NP : known.needs-np.result ≡ next_np k C.np = known.needs-np.ensures.value in
+    let E = I.5.2 ∙ lz2-one-ok inp dm f C.at C.ws C.nr C.np C.lz h lim k p (omega (I.3, I.5.1)) HE k0 le OE
+        ∙ lz2-cong inp dm (f - 1) (next_at k) at2 (cond k.reset (length h) C.ws) known.window-ws.result false (next_np k C.np)
+            known.needs-np.result p.0 z2 p.1 (take n o2) lim (sym AT) (sym W) (sym NP) (sym G.2) (sym G.3) in
+    let PL : C.d ≤ n = known.step.ensures.place n known.in-Ok-step.is in
+    ( omega (known.window-ws.ensures.below, PL), G.4, omega (known.borrow-step-2.length, I.2),
+      omega (AT, SZ.6), I.4, (f - 1, omega (I.5.1, AT, SZ.0, SZ.7, I.3), E) )
+
+-- ---- .xz
+
+pub xz-dict_of-overflow_mul-v {𝓁} : xz-dict_of-overflow_mul-v-goal {𝓁}
+xz-dict_of-overflow_mul-v known =
+    let L = known.loop-k.invariant in
+    let k : ℕ = known.loop-k.k in
+    let P : 2 ^ k ≤ 2 ^ 30 = two-pow-le-two-pow k 30 (omega (L.0, known.requires, known.loop-k-test.is)) in
+    let m : known.args.b % 2 < 2 = omega in
+    let w : 2 + known.args.b % 2 ≤ 3 = omega in
+    let v3 : (2 + known.args.b % 2) * 2 ^ k ≤ 3 * 2 ^ k = mul-le-mul_right (2 ^ k) w in
+    omega (L.1, P, v3)
+
+pub xz-dict_of-returns-clause-below {𝓁} : xz-dict_of-returns-clause-below-goal {𝓁}
+xz-dict_of-returns-clause-below known =
+    let L = known.loop-k.invariant in
+    let k : ℕ = known.loop-k.k in
+    let b : ℕ = known.args.b in
+    let ne : b ≢ 40 = known.if-b-eq40.is in
+    let P : 2 ^ k ≤ 2 ^ 30 = two-pow-le-two-pow k 30 (omega (L.0, known.requires, ne)) in
+    let w : 2 + b % 2 ≤ 3 = omega in
+    let v3 : (2 + b % 2) * 2 ^ k ≤ 3 * 2 ^ k = mul-le-mul_right (2 ^ k) w in
+    omega (L.1, P, v3)
+
+pub xz-varint-loop-n-preserved {𝓁} : xz-varint-loop-n-preserved-goal {𝓁}
+xz-varint-loop-n-preserved known =
+    let L = known.loop-n in
+    let I = L.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let n : ℕ = L.n in
+    let B : known.b.result ≡ at inp L.j = known.b.is ∙ known.byte.ensures.value in
+    let lj : L.j < length inp = omega (known.if-j-len.is, known.len.ensures.value) in
+    let bb : 128 ≤ at inp L.j = omega (B, known.if-b-lt128.is) in
+    let PS : 2 ^ (7 * n + 7) ≡ 2 ^ (7 * n) * 2 ^ 7 = pow-add 2 (7 * n) 7 in
+    let PN : known.p.result ≡ 2 ^ (7 * known.n.result) =
+        known.p.is ∙ ap (λ x. x * 128) I.1 ∙ sym PS ∙ ap (λ m. 2 ^ m) (omega (known.n.is)) in
+    let le : known.b.result - 128 ≤ 127 = omega (known.byte.ensures.below, known.b.is) in
+    let m : (known.b.result - 128) * L.p ≤ 127 * L.p = mul-le-mul_right L.p le in
+    let X : ℕ = L.acc + (at inp L.j - 128) * 2 ^ (7 * n) in
+    let AX : known.acc.result ≡ X = known.acc.is ∙ rw (B, I.1) refl in
+    let f9 : 9 - n ≡ suc (8 - n) = omega (known.loop-n-test.is) in
+    let ST = I.4 ∙ ap (λ f. vi_go inp L.j n L.acc f) f9 ∙ vi-step inp L.j n L.acc (8 - n) lj bb
+        ∙ vi-cong inp (L.j + 1) known.j.result (n + 1) known.n.result X known.acc.result (8 - n) (9 - known.n.result)
+            (sym known.j.is) (sym known.n.is) (sym AX) (omega (known.n.is, known.loop-n-test.is)) in
+    ( omega (known.n.is, known.loop-n-test.is), PN, omega (known.acc.is, known.p.is, m, I.2),
+      omega (known.j.is, known.n.is, I.3), ST )
+
+pub xz-index-returns-in-Err-2 {𝓁} : xz-index-returns-in-Err-2-goal {𝓁}
+xz-index-returns-in-Err-2 known =
+    let L = known.loop-k in
+    let I = L.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ups : List ℕ = known.args.ups.now in
+    let uns : List ℕ = known.args.uns.now in
+    let e : Error = known.in-Err-record.field-0 in
+    let lk : L.k < length ups = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    let ea : get_or ups L.k 0 ≡ known.element-ups.value = elem-or ups L.k known.element-ups.value known.element-ups.is in
+    let eb : get_or uns L.k 0 ≡ known.element-uns.value = elem-or uns L.k known.element-uns.value known.element-uns.is in
+    let R : idx_one inp L.q (get_or ups L.k 0) (get_or uns L.k 0) ≡ Err e =
+        rw (ea, eb) (sym known.record.ensures.value ∙ known.in-Err-record.is) in
+    sym (I.3 ∙ ap (λ r. idx_end inp known.args.p r) (idx-step-err inp L.q L.k ups uns e lk known.requires.1 R))
+
+pub xz-index-loop-k-preserved {𝓁} : xz-index-loop-k-preserved-goal {𝓁}
+xz-index-loop-k-preserved known =
+    let L = known.loop-k in
+    let I = L.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ups : List ℕ = known.args.ups.now in
+    let uns : List ℕ = known.args.uns.now in
+    let r : ℕ = known.in-Ok-record.field-0 in
+    let lk : L.k < length ups = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    let ea : get_or ups L.k 0 ≡ known.element-ups.value = elem-or ups L.k known.element-ups.value known.element-ups.is in
+    let eb : get_or uns L.k 0 ≡ known.element-uns.value = elem-or uns L.k known.element-uns.value known.element-uns.is in
+    let R : idx_one inp L.q (get_or ups L.k 0) (get_or uns L.k 0) ≡ Ok r =
+        rw (ea, eb) (sym known.record.ensures.value ∙ known.in-Ok-record.is) in
+    let SZ = known.record.ensures.sizes r known.in-Ok-record.is in
+    let K : suc L.k ≡ known.k.result = omega (known.k.is) in
+    ( omega (lk, known.k.is), omega (I.1, SZ.0), SZ.1,
+      I.3 ∙ ap (λ x. idx_end inp known.args.p x)
+              (idx-step-ok inp L.q L.k ups uns r lk known.requires.1 R
+               ∙ ap (λ m. idx_go inp r (drop m ups) (drop m uns)) K) )
+
+pub xz-index-returns {𝓁} : xz-index-returns-goal {𝓁}
+xz-index-returns known =
+    let L = known.loop-k in
+    let I = L.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let ups : List ℕ = known.args.ups.now in
+    let uns : List ℕ = known.args.uns.now in
+    known.index_end.ensures.value
+    ∙ sym (I.3 ∙ ap (λ x. idx_end inp known.args.p x) (idx-done inp L.q L.k ups uns (omega (known.loop-k-test.is, known.len-2.ensures.value))))
+
+-- The reader holds what `decode_lzma` gave, which is the definition's.
+pub impl-LzmaReader-new-returns-clause-ok {𝓁} : impl-LzmaReader-new-returns-clause-ok-goal {𝓁}
+impl-LzmaReader-new-returns-clause-ok known v E =
+    elim known.match-decode_lzma.branch [
+    | inl way ↦
+        let f = way.in-Ok.field-0 in
+        let same : Ok f ≡ Ok v = sym way.in-Ok.is ∙ known.decode_lzma.ensures.value ∙ E in
+        (_, way.value-is, cc (same), refl)
+    | inr way ↦
+        let clash : Err way.in-Err.field-0 ≡ Ok v = sym way.in-Err.is ∙ known.decode_lzma.ensures.value ∙ E in
+        absurd (cc (clash))
+    ]

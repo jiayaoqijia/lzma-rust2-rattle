@@ -1,0 +1,126 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.lzma_rust2.crate.given use rc-impl-Rc-direct-given, rc-impl-Rc-rtree-given, rc-impl-Rc-tree-given, rc-impl-Rc-matched-given, lzma-copy_match-given, lzma-run-given, lzma2-lzma2-given, xz-varint-given, xz-dict_of-given, xz-index-given, xz-stream-given, xz-file-given
+from Rattle.lzma_rust2.specs use direct_go, rtree_go, small, tree_go, mlit, grow, run, Run, ran, lzma2, lz2, varint, vi_go, index, idx_end, idx_go
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, take, drop, inl, inr, ◌⊎◌
+
+abbrev pub rc-impl-Rc-tree {𝓁} : rc-impl-Rc-tree-given {𝓁, _}
+rc-impl-Rc-tree = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≤ 8) × (2 ^ now.i ≤ now.m) × (now.m < 2 ^ (now.i + 1))
+    × (now.base + 2 ^ now.n ≤ length now.ps.old) × small now.ps.old
+    × (tree_go now.inp.now now.self.old now.ps.old now.base (now.n - now.i) now.m
+       ≡ tree_go now.inp.now now.args.self.old now.args.ps.old now.base now.n 1);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub rc-impl-Rc-rtree {𝓁} : rc-impl-Rc-rtree-given {𝓁, _}
+rc-impl-Rc-rtree = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≤ 8) × (2 ^ now.i ≤ now.m) × (now.m < 2 ^ (now.i + 1)) × (now.v < 2 ^ now.i) × (now.w ≡ 2 ^ now.i)
+    × (now.base + 2 ^ now.n ≤ length now.ps.old) × small now.ps.old
+    × (rtree_go now.inp.now now.self.old now.ps.old now.base (now.n - now.i) now.m now.i now.v
+       ≡ rtree_go now.inp.now now.args.self.old now.args.ps.old now.base now.n 1 0 0);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub rc-impl-Rc-direct {𝓁} : rc-impl-Rc-direct-given {𝓁, _}
+rc-impl-Rc-direct = record {
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≤ 26) × (now.v < 2 ^ now.i)
+    × (direct_go now.inp.now now.self.old (now.n - now.i) now.v ≡ direct_go now.inp.now now.args.self.old now.n 0);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub rc-impl-Rc-matched {𝓁} : rc-impl-Rc-matched-given {𝓁, _}
+rc-impl-Rc-matched = record {
+  loop-i = λ now.
+    (now.i ≤ 8) × (2 ^ now.i ≤ now.sym) × (now.sym < 2 ^ (now.i + 1))
+    × (now.base + 768 ≤ length now.ps.old) × small now.ps.old
+    × (cond now.same
+         (mlit now.inp.now now.self.old now.ps.old now.base now.mb (8 - now.i) now.sym)
+         (tree_go now.inp.now now.self.old now.ps.old now.base (8 - now.i) now.sym)
+       ≡ mlit now.inp.now now.args.self.old now.args.ps.old now.base now.mb 8 1);
+  loop-i-measure = λ now. 8 - now.i;
+  loop-i-2 = λ now.
+    (now.i ≤ 8) × (2 ^ now.i ≤ now.sym) × (now.sym < 2 ^ (now.i + 1))
+    × (now.base + 768 ≤ length now.ps.old) × small now.ps.old
+    × (tree_go now.inp.now now.self.old now.ps.old now.base (8 - now.i) now.sym
+       ≡ mlit now.inp.now now.args.self.old now.args.ps.old now.base now.mb 8 1);
+  loop-i-2-measure = λ now. 8 - now.i;
+}
+
+abbrev pub lzma-copy_match {𝓁} : lzma-copy_match-given {𝓁, _}
+lzma-copy_match = record {
+  chunks = λ now.
+    (now.done ≤ now.ml) × (now.from + now.off ≡ now.d) × (1 ≤ now.off) × (now.d + now.ml ≤ length now.args.out.old)
+    × (now.out.old ≡ grow (take now.d now.args.out.old) now.off now.done ++ drop (now.d + now.done) now.args.out.old);
+  chunks-measure = λ now. now.ml - now.done;
+}
+
+abbrev pub lzma-run {𝓁} : lzma-run-given {𝓁, _}
+lzma-run = record {
+  syms = λ now.
+    (now.ws ≤ now.d0) × (now.d0 ≤ now.d) × (now.d + now.left ≡ now.d0 + now.want)
+    × (now.d0 + now.want ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+    × ((f : ℕ) × (now.left ≤ f)
+       × (run now.inp.now now.ws now.dict now.want now.want now.args.rc.old now.args.lz.old (take now.d0 now.args.out.old)
+          ≡ run now.inp.now now.ws now.dict f now.left now.rc.old now.lz.old (take now.d now.out.old)));
+  syms-measure = λ now. now.left;
+}
+
+abbrev pub lzma2-lzma2 {𝓁} : lzma2-lzma2-given {𝓁, _}
+lzma2-lzma2 = record {
+  chunks = λ now.
+    (now.ws ≤ now.d) × (now.d ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+    × (now.at ≤ length now.inp.now) × (now.dmax ≡ cond (ltb now.args.dict 4096) 4096 now.args.dict)
+    × ((f : ℕ) × (length now.inp.now + 1 - now.at ≤ f)
+       × (lzma2 now.inp.now now.args.dict (length now.args.out.old)
+          ≡ lz2 now.inp.now now.dmax f now.at now.ws now.nr now.np now.lz (take now.d now.out.old) (length now.args.out.old)));
+  chunks-measure = λ now. length now.inp + 1 - now.at;
+}
+
+abbrev pub xz-varint {𝓁} : xz-varint-given {𝓁, _}
+xz-varint = record {
+  loop-n = λ now.
+    (now.n ≤ 9) × (now.p ≡ 2 ^ (7 * now.n)) × (now.acc < now.p) × (now.j ≡ now.args.i + now.n)
+    × (varint now.inp.now now.args.i ≡ vi_go now.inp.now now.j now.n now.acc (9 - now.n));
+  loop-n-measure = λ now. 9 - now.n;
+}
+
+abbrev pub xz-dict_of {𝓁} : xz-dict_of-given {𝓁, _}
+xz-dict_of = record {
+  loop-k = λ now. (now.k ≤ now.args.b / 2 + 11) × (now.v ≡ (2 + now.args.b % 2) * 2 ^ now.k);
+  loop-k-measure = λ now. now.args.b / 2 + 11 - now.k;
+}
+
+abbrev pub xz-index {𝓁} : xz-index-given {𝓁, _}
+xz-index = record {
+  loop-k = λ now.
+    (now.k ≤ length now.ups.now) × (now.p < now.q) × (now.q ≤ length now.inp.now)
+    × (index now.inp.now now.p now.ups.now now.uns.now
+       ≡ idx_end now.inp.now now.p (idx_go now.inp.now now.q (drop now.k now.ups.now) (drop now.k now.uns.now)));
+  loop-k-measure = λ now. length now.ups - now.k;
+}
+
+abbrev pub xz-stream {𝓁} : xz-stream-given {𝓁, _}
+xz-stream = record {
+  blocks = λ now.
+    (now.args.i + 12 ≤ now.p) × (now.p ≤ length now.inp.now) × (now.d0 ≤ now.d) × (now.d ≤ length now.out.old)
+    × (length now.out.old ≡ length now.args.out.old) × (length now.ups ≡ length now.uns);
+  blocks-measure = λ now. length now.inp - now.p;
+}
+
+abbrev pub xz-file {𝓁} : xz-file-given {𝓁, _}
+xz-file = record {
+  streams = λ now.
+    (now.i ≤ length now.inp.now) × (now.d ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old);
+  streams-measure = λ now. length now.inp - now.i;
+}

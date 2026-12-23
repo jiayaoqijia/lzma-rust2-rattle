@@ -1,0 +1,109 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a CRC is: the remainder of a division of polynomials whose coefficients are bits.
+--
+-- A number stands for a polynomial. Its bit i is the coefficient of x ^ i, so 0b1011 is x³ + x + 1. To add or to
+-- subtract two of them is `bit_xor`, and to multiply by x ^ n is `* 2 ^ n`.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.crc.types use Algorithm
+from native.Bits use test_bit
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+
+-- The parameters of an algorithm, as the "Catalogue of parametrised CRC algorithms" names them
+pub record Parameters : Type 0 where
+  pub width : ℕ
+  pub poly : ℕ
+  pub init : ℕ
+  pub refin : Bool
+  pub refout : Bool
+  pub xorout : ℕ
+  pub check : ℕ
+  pub residue : ℕ
+
+-- An `Algorithm` in numbers. `value` is the number that a word is.
+abbrev pub numbers : {W : Type 0} → (value : W → ℕ) → Algorithm W → Parameters
+numbers value it = record {
+  width = it.width;
+  poly = value it.poly;
+  init = value it.init;
+  refin = it.refin;
+  refout = it.refout;
+  xorout = value it.xorout;
+  check = value it.check;
+  residue = value it.residue;
+}
+
+-- Long division, as on paper: from the top down, wherever the dividend has a 1, the divisor is subtracted there.
+-- The divisor has degree `width`, and the dividend has less than `width + steps` bits. What is left is the remainder.
+-- `divides` and `only_remainder` in `Lemmas/Quotient.antt` say so without this procedure.
+unfoldable pub remainder : (width divisor steps dividend : ℕ) → ℕ
+remainder width divisor zero rest = rest
+remainder width divisor (suc n) rest =
+    remainder width divisor n (cond (test_bit rest (width + n)) (bit_xor rest (divisor * 2 ^ n)) rest)
+
+-- The low `width` bits in the other order
+unfoldable pub reversed : (width n : ℕ) → ℕ
+reversed zero n = 0
+reversed (suc width) n = bit_or (cond (test_bit n 0) (2 ^ width) 0) (reversed width (n / 2))
+
+-- The bytes as one polynomial. The first byte has the highest powers. Within a byte, the highest bit has the highest
+-- power, or if `refin` is set, the lowest bit has.
+abbrev pub byte_in : (refin : Bool) (byte : ℕ) → ℕ
+byte_in refin byte = cond refin (reversed 8 byte) (byte % 2 ^ 8)
+
+unfoldable pub message : (refin : Bool) → List ℕ → ℕ
+message refin [] = 0
+message refin (byte ∷ rest) = bit_xor (byte_in refin byte * 2 ^ (8 * length rest)) (message refin rest)
+
+-- The generator x ^ width + poly. Only the low `width` bits of `poly` count, and of `init` below.
+unfoldable pub generator : Parameters → ℕ
+generator alg = 2 ^ alg.width + alg.poly % 2 ^ alg.width
+
+abbrev pub start : (width initial : ℕ) → ℕ
+start width initial = initial % 2 ^ width
+
+-- The register after more bytes: they follow what it stands for, then `width` zeros, and this is divided.
+unfoldable pub fed : Parameters → (register : ℕ) → List ℕ → ℕ
+fed alg register bytes =
+    remainder alg.width (generator alg) (8 * length bytes)
+      (bit_xor (register * 2 ^ (8 * length bytes)) (message alg.refin bytes * 2 ^ alg.width))
+
+-- What is shown of a register
+unfoldable pub shown : Parameters → (register : ℕ) → ℕ
+shown alg register = bit_xor (cond alg.refout (reversed alg.width register) register) alg.xorout
+
+-- The CRC of these bytes, from another start than the algorithm's, and from the algorithm's own
+abbrev pub crc_from : Parameters → (initial : ℕ) → List ℕ → ℕ
+crc_from alg initial bytes = shown alg (fed alg (start alg.width initial) bytes)
+
+abbrev pub crc : Parameters → List ℕ → ℕ
+crc alg bytes = crc_from alg alg.init bytes
+
+-- The `residue` of an algorithm: what the register shows, before `xorout`, once a message and then its own CRC are
+-- taken, whatever the message was. `codeword` in `Lemmas.antt` proves that.
+abbrev pub sent : Parameters → (shown : ℕ) → ℕ
+sent alg shown = cond alg.refout (reversed alg.width shown) shown
+
+unfoldable pub residue_of : Parameters → ℕ
+residue_of alg =
+    sent alg (remainder alg.width (generator alg) alg.width (sent alg alg.xorout * 2 ^ alg.width))
+
+-- An algorithm for a word of `bits` bits. Nothing else is asked of it.
+abbrev pub Fits : (bits : ℕ) → Parameters → Type 0
+Fits bits alg = (1 ≤ alg.width) × (alg.width ≤ bits)
+
+-- All that a `Digest` holds
+pub record Running : Type 0 where
+  pub algorithm : Parameters
+  pub register : ℕ
+
+-- One that has taken nothing yet, and one after more bytes
+abbrev pub begun : Parameters → (initial : ℕ) → Running
+begun alg initial = record { algorithm = alg; register = start alg.width initial }
+
+abbrev pub continued : Running → List ℕ → Running
+continued it bytes = record { algorithm = it.algorithm; register = fed it.algorithm it.register bytes }

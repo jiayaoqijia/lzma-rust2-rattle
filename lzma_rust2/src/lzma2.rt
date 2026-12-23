@@ -1,0 +1,224 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! LZMA2: chunks of bytes as they are and of LZMA data, with the rules on what each chunk resets (the .xz file
+//! format, section 5.3.1).
+
+use core::marker::Model;
+use crate::lzma::{run, Lzma};
+use crate::rc::Rc;
+use crate::Error;
+
+/// The header of a chunk: its kind (0 the end, 1 bytes as they are, 2 an LZMA chunk), whether it resets the
+/// dictionary, what it resets of the LZMA decoder (0 nothing, 1 the state, 2 the state and the properties), the
+/// properties byte, the size out, the size in of an LZMA chunk, and the place of its data.
+#[derive(Clone, Copy)]
+pub struct Hdr {
+    pub kind: u32,
+    pub reset: bool,
+    pub state: u32,
+    pub props: u32,
+    pub u: usize,
+    pub c: usize,
+    pub start: usize,
+}
+
+impl Model for Hdr {
+    ghost Value = { specs.Hdr };
+    ghost Hdr = {
+        λ kind reset state props u c start.
+          record { kind = kind; reset = reset; state = state; props = props; u = u; c = c; start = start }
+    };
+}
+
+/// The byte at place `i`, or 0 past the end.
+pub fn byte(inp: &[u8], i: usize) -> u32
+    ensures { result ≡ specs.at inp.now i }
+    ensures below { result < 256 }
+{
+    if i < inp.len() { inp[i] as u32 } else { 0 }
+}
+
+/// Two bytes at place `i`, the first one highest.
+pub fn be16(inp: &[u8], i: usize) -> usize
+    requires { i + 2 ≤ length inp.now }
+    ensures { result ≡ specs.be16 inp.now i }
+    ensures below { result < 65536 }
+{
+    byte(inp, i) as usize * 256 + byte(inp, i + 1) as usize
+}
+
+/// The header of the chunk at place `at`. `nr` says the dictionary has to be reset, and `np` that new properties are
+/// needed.
+pub fn hdr(inp: &[u8], at: usize, nr: bool, np: bool) -> Result<Hdr, Error>
+    ensures { result ≡ specs.hdr_of inp.now at nr np }
+    ensures sizes {
+        (k : specs.Hdr) → result ≡ Ok k
+        → (at < k.start) × (k.kind < 3) × (k.props ≤ 224) × (k.state < 3)
+          × ((k.kind ≡ 1) → k.start + k.u ≤ length inp.now) × (k.start + k.c ≤ length inp.now)
+          × (specs.next_at k ≤ length inp.now) × (k.start ≤ specs.next_at k) × (k.u ≤ 2097152)
+    }
+{
+    if at >= inp.len() {
+        return Err(Error::Eof);
+    }
+    let c = byte(inp, at);
+    let reset = c == 1 || c >= 224;
+    if c == 0 {
+        return Ok(Hdr { kind: 0, reset: false, state: 0, props: 0, u: 0, c: 0, start: at + 1 });
+    }
+    if nr && !reset {
+        return Err(Error::Data);
+    }
+    if c < 128 {
+        if c > 2 {
+            return Err(Error::Data);
+        }
+        if inp.len() < at + 3 {
+            return Err(Error::Eof);
+        }
+        let u = be16(inp, at + 1) + 1;
+        if inp.len() < at + 3 + u {
+            return Err(Error::Eof);
+        }
+        return Ok(Hdr { kind: 1, reset: reset, state: 0, props: 0, u: u, c: 0, start: at + 3 });
+    }
+    if (np || reset) && c < 192 {
+        return Err(Error::Data);
+    }
+    let hl: usize = if c >= 192 { 6 } else { 5 };
+    if inp.len() < at + hl {
+        return Err(Error::Eof);
+    }
+    let b5 = byte(inp, at + 5);
+    if c >= 192 && (b5 > 224 || b5 % 9 + b5 / 9 % 5 > 4) {
+        return Err(Error::Data);
+    }
+    let csz = be16(inp, at + 3) + 1;
+    if inp.len() < at + hl + csz {
+        return Err(Error::Eof);
+    }
+    let st = if c >= 192 { 2 } else if c >= 160 { 1 } else { 0 };
+    let pr = if c >= 192 { b5 } else { 0 };
+    let u = (c % 32) as usize * 65536 + be16(inp, at + 1) + 1;
+    Ok(Hdr { kind: 2, reset: reset, state: st, props: pr, u: u, c: csz, start: at + hl })
+}
+
+/// Puts the bytes of `src` into `out` from place `d`.
+pub fn put(out: &mut [u8], d: usize, src: &[u8])
+    requires { d + length src.now ≤ length out.old }
+    ensures { out.new ≡ take d out.old ++ src.now ++ drop (d + length src.now) out.old }
+{
+    let n = src.len();
+    out[d..d + n].copy_from_slice(src);
+}
+
+/// An LZMA chunk, all of `sub`, that gives `u` bytes into `out` from place `d`, the window starting at `ws`. It gives
+/// the place after them.
+pub fn chunk(lz: &mut Lzma, sub: &[u8], out: &mut [u8], ws: usize, d: usize, u: usize, dict: u64) -> Result<usize, Error>
+    requires { (ws ≤ d) × (d + u ≤ length out.old) }
+    ensures size { length out.new ≡ length out.old }
+    ensures value {
+        specs.chunk_got (specs.lchunk sub.now ws dict lz.old (take d out.old) u) result lz.new out.new
+    }
+    ensures place { (n : ℕ) → result ≡ Ok n → d ≤ n }
+{
+    let mut rc = match Rc::init(sub) {
+        Ok(r) => r,
+        Err(_) => return Err(Error::Data),
+    };
+    let r = run(lz, &mut rc, sub, out, ws, d, u, dict);
+    if r.0 != 0 || rc.past || rc.code != 0 || rc.pos != sub.len() {
+        return Err(Error::Data);
+    }
+    Ok(r.1)
+}
+
+/// Resets what the header `k` says of the LZMA decoder.
+pub fn renew(lz: &mut Lzma, k: Hdr)
+    requires { k.props ≤ 224 }
+    ensures { lz.new ≡ specs.renew lz.old k }
+{
+    if k.state == 2 {
+        *lz = Lzma::new(k.props % 9, k.props / 9 % 5, k.props / 45);
+    } else if k.state == 1 {
+        *lz = Lzma::new(lz.lc, lz.lp, lz.pb);
+    }
+}
+
+/// One chunk that is not the end, into `out` from place `d`. It gives the place after its bytes.
+pub fn step(lz: &mut Lzma, inp: &[u8], k: Hdr, out: &mut [u8], ws: usize, d: usize, dict: u64) -> Result<usize, Error>
+    requires {
+        (1 ≤ k.kind) × (k.props ≤ 224) × ((k.kind ≡ 1) → k.start + k.u ≤ length inp.now)
+        × (k.start + k.c ≤ length inp.now) × (ws ≤ d) × (d + k.u ≤ length out.old)
+    }
+    ensures size { length out.new ≡ length out.old }
+    ensures value { specs.chunk_got (specs.one inp.now dict k ws lz.old (take d out.old)) result lz.new out.new }
+    ensures place { (n : ℕ) → result ≡ Ok n → d ≤ n }
+{
+    if k.kind == 1 {
+        put(out, d, &inp[k.start..k.start + k.u]);
+        return Ok(d + k.u);
+    }
+    renew(lz, k);
+    chunk(lz, &inp[k.start..k.start + k.c], out, ws, d, k.u, dict)
+}
+
+/// The place after the chunk `k`.
+pub fn next_at(inp: &[u8], k: Hdr) -> usize
+    requires { specs.next_at k ≤ length inp.now }
+    ensures { result ≡ specs.next_at k }
+{
+    if k.kind == 1 { k.start + k.u } else { k.start + k.c }
+}
+
+/// Where the window starts after the header `k`, at place `d` of the output.
+pub fn window(k: Hdr, ws: usize, d: usize) -> usize
+    requires { ws ≤ d }
+    ensures { result ≡ cond k.reset d ws }
+    ensures below { result ≤ d }
+{
+    if k.reset { d } else { ws }
+}
+
+/// Whether new properties are needed after the chunk `k`.
+pub fn needs(k: Hdr, np: bool) -> bool
+    ensures { result ≡ specs.next_np k np }
+{
+    k.kind == 1 && (np || k.reset)
+}
+
+/// Decodes a raw LZMA2 stream with dictionary size `dict` into `out`. It gives the number of bytes out and of the
+/// input taken.
+pub fn lzma2(inp: &[u8], dict: u64, out: &mut [u8]) -> Result<(usize, usize), Error>
+    ensures { specs.got (specs.lzma2 inp.now dict (length out.old)) result out.new }
+    ensures place { (w : ℕ × ℕ) → result ≡ Ok w → (w.0 ≤ length out.old) × (w.1 ≤ length inp.now) }
+{
+    let dmax = if dict < 4096 { 4096 } else { dict };
+    let mut lz = Lzma::new(0, 0, 0);
+    let mut at: usize = 0;
+    let mut ws: usize = 0;
+    let mut d: usize = 0;
+    let mut nr = true;
+    let mut np = true;
+    'chunks: loop {
+        let k = match hdr(inp, at, nr, np) {
+            Ok(k) => k,
+            Err(e) => return Err(e),
+        };
+        if k.kind == 0 {
+            return Ok((d, at + 1));
+        }
+        if out.len() < d + k.u {
+            return Err(Error::Limit);
+        }
+        ws = window(k, ws, d);
+        d = match step(&mut lz, inp, k, out, ws, d, dmax) {
+            Ok(n) => n,
+            Err(e) => return Err(e),
+        };
+        np = needs(k, np);
+        at = next_at(inp, k);
+        nr = false;
+    }
+}

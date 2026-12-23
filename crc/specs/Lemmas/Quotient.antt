@@ -1,0 +1,136 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `remainder` against the theorem of division, which doesn't speak of a procedure: the dividend is a multiple of the
+-- divisor plus the remainder, the remainder has less than `width` bits, and it is the only such number. Numbers are
+-- polynomials over one bit here, so a sum is `bit_xor`.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.crc.specs.Crc use Parameters, generator, remainder
+from Rattle.crc.specs.Lemmas.Bits use wider
+from Rattle.crc.specs.Lemmas.Division use generator-bit
+from native.Bits use
+    bit_xor-lt-two-pow, bit_xor_assoc, digit_laws, eq_of_test_bit-eq, mul-two-pow-lt-two-pow, test_bit,
+    test_bit_of_lt-two-pow, two-pow-pos, zero-bit_xor
+from native.Nat use mod-lt, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- The product of two polynomials. The first has less than `n` bits.
+unfoldable pub times : (n a b : ℕ) → ℕ
+times zero a b = 0
+times (suc n) a b = bit_xor (cond (test_bit a n) (b * 2 ^ n) 0) (times n a b)
+
+unfoldable pub quotient : (width divisor steps dividend : ℕ) → ℕ
+quotient width divisor zero rest = 0
+quotient width divisor (suc n) rest =
+    bit_or (cond (test_bit rest (width + n)) (2 ^ n) 0)
+      (quotient width divisor n (cond (test_bit rest (width + n)) (bit_xor rest (divisor * 2 ^ n)) rest))
+
+times-same : (n a b d : ℕ) → ((i : ℕ) → i < n → test_bit a i ≡ test_bit b i) → times n a d ≡ times n b d
+unfolding times
+times-same zero a b d same = refl
+times-same (suc n) a b d same =
+    ap₂ bit_xor (ap (λ t. cond t (d * 2 ^ n) 0) (same n omega)) (times-same n a b d λ i below. same i omega)
+
+quotient-bits : (b : Bool) (n q i : ℕ) → i < n → test_bit (bit_or (cond b (2 ^ n) 0) q) i ≡ test_bit q i
+quotient-bits true n q i below = simp digit_laws grind
+quotient-bits false n q i below = simp digit_laws grind
+
+quotient-lt : (w d n x i : ℕ) → n < suc i → test_bit (quotient w d n x) i ≡ false
+unfolding quotient
+quotient-lt w d zero x i above = simp digit_laws grind_qf
+quotient-lt w d (suc n) x i above = go (test_bit x (w + n)) _ (quotient-lt w d n _ i omega)
+  where
+    go : (b : Bool) (q : ℕ) → test_bit q i ≡ false → test_bit (bit_or (cond b (2 ^ n) 0) q) i ≡ false
+    go true q none = simp digit_laws (grind (none, above))
+    go false q none = simp digit_laws (grind (none, above))
+
+quotient-top : (w d n x : ℕ) → test_bit (quotient w d (suc n) x) n ≡ test_bit x (w + n)
+unfolding quotient
+quotient-top w d n x = go (test_bit x (w + n)) _ (quotient-lt w d n _ n omega)
+  where
+    go : (b : Bool) (q : ℕ) → test_bit q n ≡ false → test_bit (bit_or (cond b (2 ^ n) 0) q) n ≡ b
+    go true q none = simp digit_laws (grind none)
+    go false q none = simp digit_laws (grind none)
+
+lower : (w d n x i : ℕ)
+    → i < n
+    → test_bit (quotient w d (suc n) x) i
+    ≡ test_bit (quotient w d n (cond (test_bit x (w + n)) (bit_xor x (d * 2 ^ n)) x)) i
+unfolding quotient
+lower w d n x i below = quotient-bits (test_bit x (w + n)) n _ i below
+
+-- What is divided is the quotient times the divisor, plus the remainder.
+pub divides : (width divisor steps dividend : ℕ)
+    → dividend ≡ bit_xor (times steps (quotient width divisor steps dividend) divisor)
+        (remainder width divisor steps dividend)
+unfolding times remainder
+divides w d zero x = sym (zero-bit_xor x)
+divides w d (suc n) x =
+    let b = test_bit x (w + n) in
+    let rest = cond b (bit_xor x (d * 2 ^ n)) x in
+    let top = quotient-top w d n x in
+    let low : times n (quotient w d (suc n) x) d ≡ times n (quotient w d n rest) d =
+      times-same n _ _ d λ i below. lower w d n x i below in
+    back b rest refl
+    ∙ ap (bit_xor (cond b (d * 2 ^ n) 0)) (divides w d n rest)
+    ∙ sym (bit_xor_assoc _ _ _)
+    ∙ ap (λ it. bit_xor it (remainder w d n rest))
+        (ap₂ bit_xor (ap (λ t. cond t (d * 2 ^ n) 0) (sym top)) (sym low))
+  where
+    back : (b : Bool) (rest : ℕ) → rest ≡ cond b (bit_xor x (d * 2 ^ n)) x
+        → x ≡ bit_xor (cond b (d * 2 ^ n) 0) rest
+    back true rest is = rw is (eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf)
+    back false rest is = rw is (sym (zero-bit_xor x))
+
+-- ---- No other number is the remainder.
+
+generator-lt : (alg : Parameters) → generator alg < 2 ^ suc alg.width
+unfolding generator
+generator-lt alg = rw (pow-suc 2 alg.width) (omega (mod-lt alg.poly (two-pow-pos alg.width)))
+
+times-lt : (alg : Parameters) (n q : ℕ) → times n q (generator alg) < 2 ^ (alg.width + n)
+unfolding times
+times-lt alg zero q = two-pow-pos (alg.width + 0)
+times-lt alg (suc n) q =
+    bit_xor-lt-two-pow (alg.width + suc n) _ _ (one (test_bit q n)) (longer _ (times-lt alg n q))
+  where
+    longer : (x : ℕ) → x < 2 ^ (alg.width + n) → x < 2 ^ (alg.width + suc n)
+    longer x small = wider (alg.width + n) (alg.width + suc n) x omega small
+    one : (b : Bool) → cond b (generator alg * 2 ^ n) 0 < 2 ^ (alg.width + suc n)
+    one true = mul-two-pow-lt-two-pow (suc alg.width) n (alg.width + suc n) _ (generator-lt alg) omega
+    one false = two-pow-pos (alg.width + suc n)
+
+highest : (alg : Parameters) (n : ℕ) (b : Bool) (low : ℕ)
+    → low < 2 ^ (alg.width + n)
+    → test_bit (bit_xor (cond b (generator alg * 2 ^ n) 0) low) (alg.width + n) ≡ b
+highest alg n true low small =
+    simp digit_laws
+      (grind (generator-bit alg alg.width, test_bit_of_lt-two-pow (alg.width + n) low (alg.width + n) small omega))
+highest alg n false low small =
+    ap (λ it. test_bit it (alg.width + n)) (zero-bit_xor low)
+    ∙ test_bit_of_lt-two-pow (alg.width + n) low (alg.width + n) small omega
+
+pub only_remainder : (alg : Parameters) (steps dividend q r : ℕ)
+    → r < 2 ^ alg.width
+    → dividend ≡ bit_xor (times steps q (generator alg)) r
+    → r ≡ remainder alg.width (generator alg) steps dividend
+unfolding times remainder
+only_remainder alg zero x q r small is = sym (is ∙ zero-bit_xor r)
+only_remainder alg (suc n) x q r small is =
+    let w = alg.width in
+    let g = generator alg in
+    let low = bit_xor (times n q g) r in
+    let small_low : low < 2 ^ (w + n) =
+      bit_xor-lt-two-pow (w + n) _ _ (times-lt alg n q) (wider w (w + n) r omega small) in
+    let parts : x ≡ bit_xor (cond (test_bit q n) (g * 2 ^ n) 0) low = is ∙ bit_xor_assoc _ _ _ in
+    let top : test_bit x (w + n) ≡ test_bit q n =
+      ap (λ it. test_bit it (w + n)) parts ∙ highest alg n (test_bit q n) low small_low in
+    only_remainder alg n _ q r small
+      (ap₂ (λ t it. cond t (bit_xor it (g * 2 ^ n)) it) top parts ∙ taken (test_bit q n) (g * 2 ^ n) low)
+  where
+    taken : (b : Bool) (y low : ℕ)
+        → cond b (bit_xor (bit_xor (cond b y 0) low) y) (bit_xor (cond b y 0) low) ≡ low
+    taken true y low = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+    taken false y low = zero-bit_xor low

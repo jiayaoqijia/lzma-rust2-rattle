@@ -1,0 +1,112 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Builds a small .xz file by hand, with its CRCs, around one LZMA2 chunk of stored bytes; decodes it, reads it in
+//! pieces, damages it, and proves something about two functions that use the decoder.
+
+#![targets("x86_64-linux")]
+
+use lzma_rust2::xz::{crc32, dict_of};
+use lzma_rust2::{decode_lzma2, decode_xz, Error, XzReader};
+
+/// Whatever the input, damaged or made to be large, the output has at most 64 KiB: the decoder stops with an error
+/// first.
+pub fn bounded(input: &[u8]) -> usize
+    ensures { result ≤ 65536 }
+{
+    match decode_xz(input, 65536) {
+        Ok(v) => v.len(),
+        Err(_) => 0,
+    }
+}
+
+/// The dictionary that a Block Header's LZMA2 properties byte asks for: never less than 4 KiB, by a lemma of the
+/// crate's.
+pub fn window(b: u32) -> u64
+    requires { b ≤ 40 }
+    ensures { 4096 ≤ result }
+{
+    dict_of(b)
+}
+
+fn put_crc(v: &mut Vec<u8>, from: usize)
+    requires { from ≤ length v.old }
+    ensures { length v.new ≡ length v.old + 4 }
+{
+    let c = crc32(&v[from..]);
+    v.push((c % 256) as u8);
+    v.push((c / 256 % 256) as u8);
+    v.push((c / 65536 % 256) as u8);
+    v.push((c / 16777216 % 256) as u8);
+}
+
+fn xz_of_hello() -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    // Stream Header: the magic bytes, the flags (CRC-32 check), their CRC.
+    v.extend_from_slice(&[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x01]);
+    put_crc(&mut v, 6);
+    // Block Header of 12 bytes: no sizes, one filter, LZMA2 with a 4 KiB dictionary, padding, its CRC.
+    v.extend_from_slice(&[0x02, 0x00, 0x21, 0x01, 0x00, 0x00, 0x00, 0x00]);
+    put_crc(&mut v, 12);
+    // LZMA2: one chunk of 5 bytes as they are, which resets the dictionary, and the end.
+    v.extend_from_slice(&[0x01, 0x00, 0x04, b'h', b'e', b'l', b'l', b'o', 0x00]);
+    // Block Padding to a multiple of 4, and the CRC-32 of "hello".
+    v.extend_from_slice(&[0x00, 0x00, 0x00]);
+    let c = crc32(b"hello");
+    v.push((c % 256) as u8);
+    v.push((c / 256 % 256) as u8);
+    v.push((c / 65536 % 256) as u8);
+    v.push((c / 16777216 % 256) as u8);
+    // Index: one record, Unpadded Size 25 and Uncompressed Size 5, its CRC.
+    let at = v.len();
+    v.extend_from_slice(&[0x00, 0x01, 0x19, 0x05]);
+    put_crc(&mut v, at);
+    // Stream Footer: the CRC of the Backward Size and the flags, then them, then "YZ".
+    let at = v.len();
+    v.extend_from_slice(&[0, 0, 0, 0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, b'Y', b'Z']);
+    let c = crc32(&v[at + 4..at + 10]);
+    v[at] = (c % 256) as u8;
+    v[at + 1] = (c / 256 % 256) as u8;
+    v[at + 2] = (c / 65536 % 256) as u8;
+    v[at + 3] = (c / 16777216 % 256) as u8;
+    v
+}
+
+#[unconfined]
+fn main() {
+    let file = xz_of_hello();
+    match decode_xz(&file, 1024) {
+        Ok(v) => println!("xz: {}", String::from_utf8_lossy(&v)),
+        Err(e) => println!("xz: error {:?}", e),
+    }
+    // The raw LZMA2 stream alone.
+    let raw: [u8; 9] = [0x01, 0x00, 0x04, b'h', b'e', b'l', b'l', b'o', 0x00];
+    match decode_lzma2(&raw, 4096, 1024) {
+        Ok(v) => println!("lzma2: {}", String::from_utf8_lossy(&v)),
+        Err(e) => println!("lzma2: error {:?}", e),
+    }
+    // The same file, damaged in its data: the check finds it.
+    let mut bad = file.clone();
+    if bad.len() > 27 {
+        bad[27] = b'j';
+    }
+    match decode_xz(&bad, 1024) {
+        Ok(_) => println!("damaged: decoded"),
+        Err(e) => println!("damaged: {}", if e == Error::Check { "the check does not hold" } else { "other error" }),
+    }
+    // Read the file two bytes at a time.
+    match XzReader::new(&file, 1024) {
+        Ok(mut r) => {
+            let mut piece = [0u8; 2];
+            let mut n = r.read(&mut piece);
+            while n > 0 {
+                let k = if n < 2 { n } else { 2 };
+                println!("piece: {}", String::from_utf8_lossy(&piece[..k]));
+                n = r.read(&mut piece);
+            }
+        }
+        Err(e) => println!("reader: error {:?}", e),
+    }
+    println!("window: {} bytes for the properties byte 0", window(0));
+    println!("bounded: {} bytes, and never more than 65536", bounded(&file));
+}

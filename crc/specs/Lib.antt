@@ -1,0 +1,12 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts name. `Crc.antt` is the definition of a CRC, and is what to read.
+
+pub mod Crc
+pub mod Internal
+pub mod Lemmas
+
+unfoldable pub from Rattle.crc.specs.Crc use *
+pub use Rattle.crc.specs.Internal as internal
+pub use Rattle.core.specs.Traits.Clone as clone

@@ -1,0 +1,133 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Reads the file named on the command line, which tests/oracle wrote, decodes each case with the port, and compares
+// what it gives with what the crate and the reference xz gave. The first lines of tests/oracle say how to read the
+// file.
+//
+// The oracle keeps only cases on which the crate and the reference agree, and the port has to agree with both. An .xz
+// file with a filter before LZMA2 has to be refused as unsupported, unless it has no block.
+
+#![targets("x86_64-linux")]
+
+use lzma_rust2::Error;
+
+fn le(data: &[u8], at: usize, n: usize) -> u64 {
+    let mut v: u64 = 0;
+    let mut k = n;
+    while k > 0 {
+        k -= 1;
+        let i = at.wrapping_add(k);
+        if i < data.len() {
+            v = v.wrapping_mul(256).wrapping_add(data[i] as u64);
+        }
+    }
+    v
+}
+
+fn hash(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+// An answer: whether it decoded, the length of the output and its hash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Answer {
+    ok: bool,
+    len: u64,
+    hash: u64,
+}
+
+fn answer(data: &[u8], at: usize) -> Answer {
+    Answer { ok: at < data.len() && data[at] == 1, len: le(data, at.wrapping_add(1), 4), hash: le(data, at.wrapping_add(5), 8) }
+}
+
+fn name(e: Error) -> &'static str {
+    match e {
+        Error::Eof => "Eof",
+        Error::Data => "Data",
+        Error::Check => "Check",
+        Error::Unsupported => "Unsupported",
+        Error::Limit => "Limit",
+    }
+}
+
+const LIMIT: usize = 4 << 20;
+
+fn decode(format: u8, dict: u32, input: &[u8]) -> Result<Vec<u8>, Error> {
+    match format {
+        0 => lzma_rust2::decode_lzma(input, LIMIT),
+        1 => lzma_rust2::decode_lzma2(input, dict, LIMIT),
+        _ => lzma_rust2::decode_xz(input, LIMIT),
+    }
+}
+
+#[unconfined]
+fn main() {
+    let path = match std::env::args().nth(1) {
+        Some(path) => path,
+        None => {
+            println!("name the file that tests/oracle wrote");
+            std::process::exit(2);
+        }
+    };
+    let data = match std::fs::read(&path) {
+        Ok(data) => data,
+        Err(_) => {
+            println!("cannot read {}", path);
+            std::process::exit(2);
+        }
+    };
+    let mut passed: u64 = 0;
+    let mut failed: u64 = 0;
+    let mut filters: u64 = 0;
+    let mut at = 0;
+    while at < data.len() {
+        let nl = data[at] as usize;
+        let label = String::from_utf8_lossy(&data[(at + 1).min(data.len())..(at + 1 + nl).min(data.len())]).to_string();
+        let format = if at + 1 + nl < data.len() { data[at + 1 + nl] } else { 0 };
+        let dict = (le(&data, at + 2 + nl, 4) % 4294967296) as u32;
+        let il = le(&data, at + 6 + nl, 4) as usize;
+        let start = (at + 10 + nl).min(data.len());
+        let end = start + il.min(data.len() - start);
+        let input = &data[start..end];
+        let by_crate = answer(&data, end);
+        let by_reference = answer(&data, end + 13);
+        at = end + 26;
+        let (port, err) = match decode(format, dict, input) {
+            Ok(out) => (Answer { ok: true, len: out.len() as u64, hash: hash(&out) }, ""),
+            Err(e) => (Answer { ok: false, len: 0, hash: 0 }, name(e)),
+        };
+        let same = |a: Answer, b: Answer| a.ok == b.ok && (!a.ok || (a.len == b.len && a.hash == b.hash));
+        // A file of no bytes has no block, so no filter to refuse.
+        let good = if label.starts_with("filter") && by_reference.len > 0 {
+            filters = filters.wrapping_add(1);
+            err == "Unsupported"
+        } else {
+            same(port, by_crate) && same(port, by_reference)
+        };
+        if good {
+            passed = passed.wrapping_add(1);
+        } else {
+            failed = failed.wrapping_add(1);
+            if failed <= 30 {
+                println!(
+                    "wrong: {}: the port {} {}, the crate {}, the reference {}",
+                    label,
+                    if port.ok { "decodes" } else { "refuses" },
+                    err,
+                    if by_crate.ok { "decodes" } else { "refuses" },
+                    if by_reference.ok { "decodes" } else { "refuses" }
+                );
+            }
+        }
+    }
+    println!("{} files with a filter were refused as unsupported", filters);
+    println!("vector_test: {} passed, {} failed", passed, failed);
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}

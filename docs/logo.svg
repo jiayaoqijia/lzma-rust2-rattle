@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="lzma-rust2-rattle: a narrowing range that opens into a row of bytes, with a check mark">
+  <rect width="128" height="128" rx="28" fill="#1d1a33"/>
+  <path d="M16 26 H44 L36 46 H24 Z" fill="#b59cff"/>
+  <path d="M48 36 H58" fill="none" stroke="#6f5fa8" stroke-width="5" stroke-linecap="round"/>
+  <path d="M54 30 L60 36 L54 42" fill="none" stroke="#6f5fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="none" stroke="#b59cff" stroke-width="3">
+    <rect x="64" y="25" width="10" height="22" rx="3"/>
+    <rect x="77" y="25" width="10" height="22" rx="3"/>
+    <rect x="90" y="25" width="10" height="22" rx="3"/>
+    <rect x="103" y="25" width="10" height="22" rx="3"/>
+  </g>
+  <path d="M46 86 L57 97 L80 74" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

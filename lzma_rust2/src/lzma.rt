@@ -1,0 +1,383 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The LZMA decoder: literals, lengths, distances, the state machine and the repeat distances (LZMA specification,
+//! "The LZMA decoding"), and a run of symbols into the output.
+
+use core::marker::Model;
+use crate::rc::Rc;
+use crate::Error;
+
+/// What the decoder keeps between symbols: the probabilities, the state, the four repeat distances less 1, and the
+/// parameters `lc`, `lp` and `pb`.
+#[derive(Drop)]
+pub struct Lzma {
+    pub probs: Vec<u16>,
+    pub state: u32,
+    pub r0: u64,
+    pub r1: u64,
+    pub r2: u64,
+    pub r3: u64,
+    pub lc: u32,
+    pub lp: u32,
+    pub pb: u32,
+    ghost fits: { (lc ≤ 8) × (lp ≤ 4) × (pb ≤ 4) × (state < 12) × (length probs ≡ specs.size lc lp) × specs.small probs },
+}
+
+impl Model for Lzma {
+    ghost Value = { specs.Lz };
+    ghost Lzma = {
+        λ probs state r0 r1 r2 r3 lc lp pb.
+          record { probs = probs; state = state; r0 = r0; r1 = r1; r2 = r2; r3 = r3; lc = lc; lp = lp; pb = pb }
+    };
+}
+
+impl Lzma {
+    /// A decoder for literal context bits `lc`, literal position bits `lp` and position bits `pb`.
+    pub fn new(lc: u32, lp: u32, pb: u32) -> Lzma
+        requires { (lc ≤ 8) × (lp ≤ 4) × (pb ≤ 4) }
+        ensures { result ≡ specs.fresh lc lp pb }
+    {
+        let n = 1847 + 768 * (1usize << (lc + lp));
+        Lzma { probs: vec![1024u16; n], state: 0, r0: 0, r1: 0, r2: 0, r3: 0, lc, lp, pb }
+    }
+
+    /// One symbol at place `pos` of the window, after the byte `prev`, where `mb` is the byte at the first repeat
+    /// distance. It gives the kind, 0 for a literal, 1 for a match and 2 for the end marker, and the literal or the
+    /// length of the match, whose distance less 1 is then `r0`.
+    pub fn symbol(&mut self, rc: &mut Rc, inp: &[u8], pos: usize, prev: u32, mb: u32) -> (u32, u32)
+        requires { prev < 256 }
+        ensures { (result.0, result.1, rc.new, self.new) ≡ specs.symbol inp.now rc.old self.old pos prev mb }
+        ensures sizes { (result.0 < 3) × (result.1 < 274) × ((result.0 ≡ 0) → result.1 < 256) × ((1 ≤ result.0) → 1 ≤ result.1) }
+    {
+        let st = self.state;
+        let pst = pos_state(pos, self.pb);
+        let ps = self.probs.as_mut_slice();
+        let k = kind_of(rc, inp, ps, st, pst);
+        if k == 0 {
+            let base = lit_base(self.lc, self.lp, pos, prev);
+            let c = literal(rc, inp, ps, base, st, mb);
+            self.state = after_lit(st);
+            return (0, c);
+        }
+        if k == 1 {
+            let l = len_of(rc, inp, ps, 819, pst);
+            let d = distance(rc, inp, ps, l);
+            self.r3 = self.r2;
+            self.r2 = self.r1;
+            self.r1 = self.r0;
+            self.r0 = d;
+            self.state = after_match(st);
+            return (if d == 4294967295 { 2 } else { 1 }, l + 2);
+        }
+        if k == 2 {
+            self.state = after_short(st);
+            return (1, 1);
+        }
+        let r = reps(k, (self.r0, self.r1, self.r2, self.r3));
+        let l = len_of(rc, inp, ps, 1333, pst);
+        self.r0 = r.0;
+        self.r1 = r.1;
+        self.r2 = r.2;
+        self.r3 = r.3;
+        self.state = after_rep(st);
+        (1, l + 2)
+    }
+}
+
+/// The low `pb` bits of the place.
+pub fn pos_state(pos: usize, pb: u32) -> usize
+    requires { pb ≤ 4 }
+    ensures { result ≡ pos % 2 ^ pb }
+    ensures below { result < 16 }
+{
+    pos % (1usize << pb)
+}
+
+/// The state after a literal.
+pub fn after_lit(st: u32) -> u32
+    requires { st < 12 }
+    ensures { result ≡ specs.after_lit st }
+    ensures below { result < 12 }
+{
+    if st < 4 { 0 } else if st < 10 { st - 3 } else { st - 6 }
+}
+
+/// The state after a match with a new distance.
+pub fn after_match(st: u32) -> u32
+    ensures { result ≡ specs.after_match st }
+    ensures below { result < 12 }
+{
+    if st < 7 { 7 } else { 10 }
+}
+
+/// The state after a match at a repeat distance.
+pub fn after_rep(st: u32) -> u32
+    ensures { result ≡ specs.after_rep st }
+    ensures below { result < 12 }
+{
+    if st < 7 { 8 } else { 11 }
+}
+
+/// The state after a repeat of one byte.
+pub fn after_short(st: u32) -> u32
+    ensures { result ≡ specs.after_short st }
+    ensures below { result < 12 }
+{
+    if st < 7 { 9 } else { 11 }
+}
+
+/// The repeat distances after a match at the repeat distance of kind `k`.
+pub fn reps(k: u32, r: (u64, u64, u64, u64)) -> (u64, u64, u64, u64)
+    ensures { result ≡ specs.reps k r }
+{
+    if k == 4 { (r.1, r.0, r.2, r.3) } else if k == 5 { (r.2, r.0, r.1, r.3) } else if k == 6 { (r.3, r.0, r.1, r.2) } else { r }
+}
+
+/// The place of the literal coder.
+pub fn lit_base(lc: u32, lp: u32, pos: usize, prev: u32) -> usize
+    requires { (lc ≤ 8) × (lp ≤ 4) × (prev < 256) }
+    ensures { result ≡ specs.lit_base lc lp pos prev }
+    ensures below { result + 768 ≤ specs.size lc lp }
+{
+    let ctx = (pos % (1usize << lp)) * (1usize << lc) + (prev >> (8 - lc)) as usize;
+    1847 + 768 * ctx
+}
+
+/// A literal from the coder at `base`.
+pub fn literal(rc: &mut Rc, inp: &[u8], ps: &mut [u16], base: usize, st: u32, mb: u32) -> u32
+    requires { (base + 768 ≤ length ps.old) × specs.small ps.old }
+    ensures { (result, rc.new, ps.new) ≡ specs.literal inp.now rc.old ps.old base st mb }
+    ensures small { specs.small ps.new }
+    ensures below { result < 256 }
+{
+    if st < 7 { rc.tree(inp, ps, base, 8) } else { rc.matched(inp, ps, base, mb) - 256 }
+}
+
+/// The bits before a symbol, which say what it is: 0 a literal, 1 a match with a new distance, 2 a repeat of one
+/// byte, 3 to 6 a match at the first to fourth repeat distance.
+pub fn kind_of(rc: &mut Rc, inp: &[u8], ps: &mut [u16], st: u32, pst: usize) -> u32
+    requires { (st < 12) × (pst < 16) × (1847 ≤ length ps.old) × specs.small ps.old }
+    ensures { (result, rc.new, ps.new) ≡ specs.kind_of inp.now rc.old ps.old st pst }
+    ensures small { specs.small ps.new }
+    ensures below { result < 7 }
+{
+    let s = st as usize;
+    if rc.bit(inp, ps, 16 * s + pst) == 0 {
+        return 0;
+    }
+    if rc.bit(inp, ps, 192 + s) == 0 {
+        return 1;
+    }
+    if rc.bit(inp, ps, 204 + s) == 0 {
+        if rc.bit(inp, ps, 240 + 16 * s + pst) == 0 { 2 } else { 3 }
+    } else if rc.bit(inp, ps, 216 + s) == 0 {
+        4
+    } else if rc.bit(inp, ps, 228 + s) == 0 {
+        5
+    } else {
+        6
+    }
+}
+
+/// A length less 2 from the length coder at `base`, at position state `pst`.
+pub fn len_of(rc: &mut Rc, inp: &[u8], ps: &mut [u16], base: usize, pst: usize) -> u32
+    requires { (base + 514 ≤ length ps.old) × (pst < 16) × specs.small ps.old }
+    ensures { (result, rc.new, ps.new) ≡ specs.len_of inp.now rc.old ps.old base pst }
+    ensures small { specs.small ps.new }
+    ensures below { result < 272 }
+{
+    if rc.bit(inp, ps, base) == 0 {
+        rc.tree(inp, ps, base + 2 + 8 * pst, 3)
+    } else if rc.bit(inp, ps, base + 1) == 0 {
+        8 + rc.tree(inp, ps, base + 130 + 8 * pst, 3)
+    } else {
+        16 + rc.tree(inp, ps, base + 258, 8)
+    }
+}
+
+/// The slot of a distance after a length `l` less 2.
+pub fn slot_of(rc: &mut Rc, inp: &[u8], ps: &mut [u16], l: u32) -> u32
+    requires { (1847 ≤ length ps.old) × specs.small ps.old }
+    ensures { (result, rc.new, ps.new) ≡ specs.slot_of inp.now rc.old ps.old l }
+    ensures small { specs.small ps.new }
+    ensures below { result < 64 }
+{
+    let ls = if l < 3 { l } else { 3 };
+    rc.tree(inp, ps, 432 + 64 * ls as usize, 6)
+}
+
+/// A distance less 1 after a length `l` less 2.
+pub fn distance(rc: &mut Rc, inp: &[u8], ps: &mut [u16], l: u32) -> u64
+    requires { (1847 ≤ length ps.old) × specs.small ps.old }
+    ensures { (result, rc.new, ps.new) ≡ specs.distance inp.now rc.old ps.old l }
+    ensures small { specs.small ps.new }
+    ensures below { result < 4294967296 }
+{
+    let slot = slot_of(rc, inp, ps, l);
+    if slot < 4 {
+        return slot as u64;
+    }
+    let nd = slot / 2 - 1;
+    let b = (2 + slot as u64 % 2) * (1u64 << nd);
+    if slot < 14 {
+        b + rc.rtree(inp, ps, 688 + b as usize - slot as usize, nd) as u64
+    } else {
+        let dd = rc.direct(inp, nd - 4) as u64;
+        let r = rc.rtree(inp, ps, 803, 4) as u64;
+        b + 16 * dd + r
+    }
+}
+
+/// Copies a match of `ml` bytes from `off` places back to place `d`, one byte at a time where it overlaps what it
+/// writes. (Copied from ruzstd-rattle.)
+pub fn copy_match(out: &mut [u8], d: usize, off: usize, ml: usize)
+    requires { (1 ≤ off) × (off ≤ d) × (d + ml ≤ length out.old) }
+    ensures { out.new ≡ specs.grow (take d out.old) off ml ++ drop (d + ml) out.old }
+{
+    let from = d - off;
+    if off >= ml {
+        out.copy_within(from..from + ml, d);
+    } else {
+        let mut done = 0;
+        'chunks: while done < ml {
+            let c = if ml - done < off { ml - done } else { off };
+            out.copy_within(from + done..from + done + c, d + done);
+            done += c;
+        }
+    }
+}
+
+/// Decodes symbols into `out` from place `d0` until `want` more bytes are out, the window starting at `ws` and the
+/// distances being less than `dict`. It gives 0 when they are, 1 at the end marker, 2 at a match that reaches too
+/// far, 3 at one that is too long, and 4 when the coder has read past the input, with the place after the last byte.
+pub fn run(lz: &mut Lzma, rc: &mut Rc, inp: &[u8], out: &mut [u8], ws: usize, d0: usize, want: usize, dict: u64)
+    -> (u32, usize)
+    requires { (ws ≤ d0) × (d0 + want ≤ length out.old) }
+    ensures size { length out.new ≡ length out.old }
+    ensures ran {
+        specs.ran (specs.run inp.now ws dict want want rc.old lz.old (take d0 out.old)) result.0 rc.new lz.new
+          (take result.1 out.new)
+    }
+    ensures place { (d0 ≤ result.1) × (result.1 ≤ d0 + want) }
+{
+    let mut d = d0;
+    let mut left = want;
+    'syms: while left > 0 {
+        if rc.past {
+            return (4, d);
+        }
+        let prev = if d > ws { out[d - 1] as u32 } else { 0 };
+        let mb = if lz.r0 < d as u64 { out[d - 1 - lz.r0 as usize] as u32 } else { 0 };
+        let y = lz.symbol(rc, inp, d - ws, prev, mb);
+        if y.0 == 0 {
+            out[d] = y.1 as u8;
+            d += 1;
+            left -= 1;
+        } else if y.0 == 1 {
+            let l = y.1 as usize;
+            if lz.r0 < (d - ws) as u64 && lz.r0 < dict {
+                if l <= left {
+                    copy_match(out, d, lz.r0 as usize + 1, l);
+                    d += l;
+                    left -= l;
+                } else {
+                    return (3, d);
+                }
+            } else {
+                return (2, d);
+            }
+        } else {
+            return (1, d);
+        }
+    }
+    (0, d)
+}
+
+/// The next symbol, after the bytes of `out` before place `d`, the window starting at `ws`.
+pub fn next(lz: &mut Lzma, rc: &mut Rc, inp: &[u8], out: &[u8], ws: usize, d: usize) -> (u32, u32)
+    requires { (ws ≤ d) × (d ≤ length out.now) }
+    ensures {
+        (result.0, result.1, rc.new, lz.new)
+        ≡ specs.symbol inp.now rc.old lz.old (d - ws) (specs.prev_of (take d out.now) ws) (specs.mb_of (take d out.now) lz.old.r0)
+    }
+{
+    let prev = if d > ws { out[d - 1] as u32 } else { 0 };
+    let mb = if lz.r0 < d as u64 { out[d - 1 - lz.r0 as usize] as u32 } else { 0 };
+    lz.symbol(rc, inp, d - ws, prev, mb)
+}
+
+/// The end of a stream after a run of symbols that gave `st`, with `d` bytes out.
+pub fn finish(lz: &mut Lzma, rc: &mut Rc, inp: &[u8], out: &[u8], ws: usize, d: usize, st: u32, known: bool)
+    -> Result<(usize, usize), Error>
+    requires { (ws ≤ d) × (d ≤ length out.now) }
+    ensures {
+        (R : specs.Run) → specs.ran R st rc.old lz.old (take d out.now) → specs.got (specs.fin inp.now ws known R) result out.now
+    }
+{
+    if st == 0 {
+        if rc.past {
+            return Err(Error::Eof);
+        }
+        if known && rc.code == 0 {
+            return Ok((d, rc.pos));
+        }
+        let y = next(lz, rc, inp, out, ws, d);
+        if y.0 == 2 {
+            if rc.past {
+                return Err(Error::Eof);
+            }
+            if rc.code == 0 {
+                return Ok((d, rc.pos));
+            }
+            return Err(Error::Data);
+        }
+        if known {
+            return Err(Error::Data);
+        }
+        return Err(Error::Limit);
+    }
+    if st == 1 {
+        if rc.past {
+            return Err(Error::Eof);
+        }
+        if rc.code == 0 {
+            if known {
+                return Err(Error::Data);
+            }
+            return Ok((d, rc.pos));
+        }
+        return Err(Error::Data);
+    }
+    if st == 2 {
+        return Err(Error::Data);
+    }
+    if st == 3 {
+        if known {
+            return Err(Error::Data);
+        }
+        return Err(Error::Limit);
+    }
+    Err(Error::Eof)
+}
+
+/// Decodes a raw LZMA stream, all of `inp`, into `out`: `size` bytes when `known`, else up to the end marker, and at
+/// most the length of `out`. It gives the number of bytes out and of the input taken.
+pub fn raw(inp: &[u8], lc: u32, lp: u32, pb: u32, dict: u64, known: bool, size: u64, out: &mut [u8])
+    -> Result<(usize, usize), Error>
+    requires { (lc ≤ 8) × (lp ≤ 4) × (pb ≤ 4) }
+    ensures { specs.got (specs.raw inp.now lc lp pb dict known size (length out.old)) result out.new }
+{
+    if known && (out.len() as u64) < size {
+        return Err(Error::Limit);
+    }
+    let mut rc = match Rc::init(inp) {
+        Ok(r) => r,
+        Err(e) => return Err(e),
+    };
+    let mut lz = Lzma::new(lc, lp, pb);
+    let want = if known { size as usize } else { out.len() };
+    let dmax = if dict < 4096 { 4096 } else { dict };
+    let r = run(&mut lz, &mut rc, inp, out, 0, 0, want, dmax);
+    finish(&mut lz, &mut rc, inp, out, 0, r.1, r.0, known)
+}

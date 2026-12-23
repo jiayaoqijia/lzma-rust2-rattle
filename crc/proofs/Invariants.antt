@@ -1,0 +1,100 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.crc.crate.given use
+    implementation-bytewise-given, implementation-first-given,
+    implementation-impl-Implementation-W-for-Table-0-update-given, implementation-next-given,
+    implementation-sixteen_lanes-given, implementation-sliced-given
+from Rattle.crc.specs use numbers
+from Rattle.crc.specs.Internal use IsLane, entry, reflected, register, turned
+from native.List use get_elem?, length
+from std.List use map
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The entries so far are right.
+abbrev pub implementation-first {𝓁} : (generics : _) → implementation-first-given {𝓁, _} generics
+implementation-first generics = record {
+  loop-i = λ now.
+      (now.i ≤ 256)
+      × ((byte : ℕ) (word : _)
+        → byte < now.i
+        → get_elem? now.lane byte ≡ some word
+        → generics.W-Width.value word
+        ≡ entry generics.W-Width.bits (numbers generics.W-Width.value now.args.algorithm.now) 0 byte);
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+abbrev pub implementation-next {𝓁} : (generics : _) → implementation-next-given {𝓁, _} generics
+implementation-next generics = record {
+  loop-i = λ now.
+      (now.i ≤ 256)
+      × ((at : ℕ)
+        → IsLane generics.W-Width.value generics.W-Width.bits
+            (numbers generics.W-Width.value now.args.algorithm.now) at now.args.lane.now
+        → (byte : ℕ) (word : _)
+        → byte < now.i
+        → get_elem? now.next byte ≡ some word
+        → generics.W-Width.value word
+        ≡ entry generics.W-Width.bits (numbers generics.W-Width.value now.args.algorithm.now) (at + 1) byte);
+  loop-i-measure = λ now. 256 - now.i;
+}
+
+-- The lanes so far are right.
+abbrev pub implementation-sixteen_lanes {𝓁} :
+    (generics : _) → implementation-sixteen_lanes-given {𝓁, _} generics
+implementation-sixteen_lanes generics = record {
+  loop-i = λ now.
+      (1 ≤ now.i)
+      × (now.i ≤ 16)
+      × ((lane : ℕ) (words : _)
+        → lane < now.i
+        → get_elem? now.lanes lane ≡ some words
+        → IsLane generics.W-Width.value generics.W-Width.bits
+            (numbers generics.W-Width.value now.args.algorithm.now) lane words);
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+-- What is left of the bytes takes the register to where all of them would have.
+abbrev pub implementation-bytewise {𝓁} : (generics : _) → implementation-bytewise-given {𝓁, _} generics
+implementation-bytewise generics = record {
+  loop-byte = λ now.
+      (generics.W-Width.value now.word < 2 ^ generics.W-Width.bits)
+      × (register (reflected (numbers generics.W-Width.value now.args.algorithm.now))
+          (turned now.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value now.word))
+          (map (turned now.args.algorithm.now.refin 8) now.byte-iterator)
+        ≡ register (reflected (numbers generics.W-Width.value now.args.algorithm.now))
+          (turned now.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value now.args.word))
+          (map (turned now.args.algorithm.now.refin 8) now.args.bytes.now));
+}
+
+abbrev pub implementation-sliced {𝓁} : (generics : _) → implementation-sliced-given {𝓁, _} generics
+implementation-sliced generics = record {
+  loop-rest = λ now.
+      (generics.W-Width.value now.word < 2 ^ generics.W-Width.bits)
+      × (register (reflected (numbers generics.W-Width.value now.args.algorithm.now))
+          (turned now.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value now.word))
+          (map (turned now.args.algorithm.now.refin 8) now.rest.now)
+        ≡ register (reflected (numbers generics.W-Width.value now.args.algorithm.now))
+          (turned now.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value now.args.word))
+          (map (turned now.args.algorithm.now.refin 8) now.args.bytes.now));
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub implementation-impl-Implementation-W-for-Table-0-update {𝓁} :
+    (generics : _) → implementation-impl-Implementation-W-for-Table-0-update-given {𝓁, _} generics
+implementation-impl-Implementation-W-for-Table-0-update generics = record {
+  loop-byte = λ now.
+      (generics.W-Width.value now.word < 2 ^ generics.W-Width.bits)
+      × (register (reflected (numbers generics.W-Width.value now.args.algorithm.now))
+          (turned now.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value now.word))
+          (map (turned now.args.algorithm.now.refin 8) now.byte-iterator)
+        ≡ register (reflected (numbers generics.W-Width.value now.args.algorithm.now))
+          (turned now.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value now.args.word))
+          (map (turned now.args.algorithm.now.refin 8) now.args.bytes.now));
+}

@@ -1,0 +1,66 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Bits in reverse order.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.crc.specs.Crc use reversed
+from Rattle.crc.specs.Internal use turned
+from native.Bits use digit_laws, eq_of_test_bit-eq, test_bit, two-pow-le-two-pow, two-pow-pos
+from native.Bool use ltb
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub test_bit-reversed : (w n i : ℕ) → test_bit (reversed w n) i ≡ (ltb i w && test_bit n (w - 1 - i))
+unfolding reversed
+test_bit-reversed zero n i = simp digit_laws grind_qf
+test_bit-reversed (suc w) n i = simp (digit_laws, test_bit-reversed w (n / 2) i) (grind digit_laws)
+
+pub ruleset in_order = (digit_laws, test_bit-reversed)
+
+pub reversed-lt : (w n : ℕ) → reversed w n < 2 ^ w
+reversed-lt w n =
+    let whole : reversed w n % 2 ^ w ≡ reversed w n = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order) in
+    omega (whole, mod-lt (reversed w n) (two-pow-pos w))
+
+pub reversed-reversed : (w n : ℕ) → reversed w (reversed w n) ≡ n % 2 ^ w
+reversed-reversed w n = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+pub reversed-xor : (w a b : ℕ) → reversed w (bit_xor a b) ≡ bit_xor (reversed w a) (reversed w b)
+reversed-xor w a b = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+-- Only the low bits count.
+pub reversed-mod : (w n : ℕ) → reversed w (n % 2 ^ w) ≡ reversed w n
+reversed-mod w n = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+pub back : (w n : ℕ) → n < 2 ^ w → reversed w (reversed w n) ≡ n
+back w n small = reversed-reversed w n ∙ mod-eq_of_lt small
+
+pub same_reversed : (w a b : ℕ) → a < 2 ^ w → b < 2 ^ w → reversed w a ≡ reversed w b → a ≡ b
+same_reversed w a b small small2 same = sym (back w a small) ∙ ap (reversed w) same ∙ back w b small2
+
+pub wider : (w bits n : ℕ) → w ≤ bits → n < 2 ^ w → n < 2 ^ bits
+wider w bits n fits small = omega (small, two-pow-le-two-pow w bits fits)
+
+-- What a register's reversal in a wider word is, moved down or up
+pub reversed-down : (w bits n : ℕ) → w ≤ bits → reversed bits n / 2 ^ (bits - w) ≡ reversed w n
+reversed-down w bits n fits = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+pub reversed-up : (w bits n : ℕ) → w ≤ bits → n * 2 ^ (bits - w) % 2 ^ bits ≡ reversed bits (reversed w n)
+reversed-up w bits n fits = eq_of_test_bit-eq _ _ λ i. simp in_order (grind in_order)
+
+-- ---- The two forms of a word
+
+pub turned-turned : (refin : Bool) (w n : ℕ) → n < 2 ^ w → turned refin w (turned refin w n) ≡ n
+turned-turned true w n small = refl
+turned-turned false w n small = back w n small
+
+pub turned-lt : (refin : Bool) (w n : ℕ) → n < 2 ^ w → turned refin w n < 2 ^ w
+turned-lt true w n small = small
+turned-lt false w n small = reversed-lt w n
+
+pub turned-xor : (refin : Bool) (w a b : ℕ)
+    → turned refin w (bit_xor a b) ≡ bit_xor (turned refin w a) (turned refin w b)
+turned-xor true w a b = refl
+turned-xor false w a b = reversed-xor w a b

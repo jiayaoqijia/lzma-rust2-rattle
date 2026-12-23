@@ -1,0 +1,861 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Catalog
+pub mod Tables
+pub mod Words
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.crc.crate.needs use
+    width-impl-Width-for-u8-reversed-returns-goal,
+    width-impl-Width-for-u16-reversed-returns-goal,
+    width-impl-Width-for-u32-reversed-returns-goal,
+    width-impl-Width-for-u64-reversed-returns-goal,
+    width-impl-Width-for-u128-reversed-returns-goal,
+    width-start-returns-goal,
+    width-shown-returns-goal,
+    width-lead-returns-goal,
+    width-rest-returns-goal,
+    implementation-shifted-returns-goal,
+    implementation-entry-shifted-one-requires-clause-word-goal,
+    implementation-entry-shifted-two-requires-clause-word-goal,
+    implementation-entry-shifted-three-requires-clause-word-goal,
+    implementation-entry-shifted-four-requires-clause-word-goal,
+    implementation-entry-shifted-five-requires-clause-word-goal,
+    implementation-entry-shifted-six-requires-clause-word-goal,
+    implementation-entry-shifted-seven-requires-clause-word-goal,
+    implementation-entry-shifted-requires-clause-word-goal,
+    implementation-entry-returns-goal,
+    implementation-first-entry-lane-requires-goal,
+    implementation-first-loop-i-preserved-goal,
+    implementation-first-returns-goal,
+    implementation-next-lead-requires-clause-small-goal,
+    implementation-next-rest-requires-goal,
+    implementation-next-loop-i-preserved-goal,
+    implementation-next-returns-goal,
+    implementation-sixteen_lanes-loop-i-init-goal,
+    implementation-sixteen_lanes-next-lanes-requires-clause-lane-goal,
+    implementation-sixteen_lanes-loop-i-preserved-goal,
+    implementation-sixteen_lanes-returns-goal,
+    implementation-impl-Implementation-W-for-Table-0-update-entry-requires-goal,
+    implementation-impl-Implementation-W-for-Table-0-update-loop-byte-preserved-goal,
+    implementation-impl-Implementation-W-for-Table-0-update-returns-goal,
+    implementation-bytewise-loop-byte-preserved-goal,
+    implementation-bytewise-returns-goal,
+    implementation-sliced-loop-rest-preserved-goal,
+    impl-Crc-W-I-checksum-update-requires-clause-small-goal,
+    impl-Crc-W-I-checksum-shown-requires-clause-stored-goal,
+    impl-Crc-W-I-checksum-returns-goal,
+    impl-Crc-W-I-digest_with_initial-invariant_of-result-goal,
+    impl-Crc-W-I-digest_with_initial-returns-goal,
+    impl-Digest-a-W-I-update-update-value-requires-clause-small-goal,
+    impl-Digest-a-W-I-update-invariant_of-self-goal,
+    impl-Digest-a-W-I-update-returns-goal
+from Rattle.crc.crate.proofs.Tables use entry-lt, entry_is, entry_next, one_more, replicated
+from Rattle.crc.crate.proofs.Words use
+    AreBytes, all_done, block_step, byte_step, chosen, divided, holds, kept, kept-lt, lead_none, lead_some, next-lt,
+    once_more, placed, reflected-small, rest_none, rest_some, reverses, shifted_is, shown_steps, sixteen, start_is,
+    stored-start, turned8-lt
+from Rattle.crc.specs use continued, numbers, reversed, shown, start
+from Rattle.crc.specs.Internal use IsLane, after, entry, read, reflected, register, turned
+from Rattle.crc.specs.Lemmas.Bits use reversed-lt, turned-lt
+from Rattle.crc.specs.Lemmas.Division use fed-lt
+from native.Bits use two-pow-pos
+from native.Bool use eqb
+from native.Nat use mod-lt
+from std.Bool use beq, cond
+from std.List use [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- ---- `width.rt`
+
+pub width-impl-Width-for-u8-reversed-returns {𝓁} : width-impl-Width-for-u8-reversed-returns-goal {𝓁}
+width-impl-Width-for-u8-reversed-returns known =
+    reverses _ _ _ known.reverse_bits.range known.reverse_bits.ensures.value
+
+pub width-impl-Width-for-u16-reversed-returns {𝓁} : width-impl-Width-for-u16-reversed-returns-goal {𝓁}
+width-impl-Width-for-u16-reversed-returns known =
+    reverses _ _ _ known.reverse_bits.range known.reverse_bits.ensures.value
+
+pub width-impl-Width-for-u32-reversed-returns {𝓁} : width-impl-Width-for-u32-reversed-returns-goal {𝓁}
+width-impl-Width-for-u32-reversed-returns known =
+    reverses _ _ _ known.reverse_bits.range known.reverse_bits.ensures.value
+
+pub width-impl-Width-for-u64-reversed-returns {𝓁} : width-impl-Width-for-u64-reversed-returns-goal {𝓁}
+width-impl-Width-for-u64-reversed-returns known =
+    reverses _ _ _ known.reverse_bits.range known.reverse_bits.ensures.value
+
+pub width-impl-Width-for-u128-reversed-returns {𝓁} : width-impl-Width-for-u128-reversed-returns-goal {𝓁}
+width-impl-Width-for-u128-reversed-returns known =
+    reverses _ _ _ known.reverse_bits.range known.reverse_bits.ensures.value
+
+pub width-start-returns {𝓁} : width-start-returns-goal {𝓁}
+width-start-returns generics known =
+    chosen known.args.algorithm.now.refin _ _ _
+      (elim known.if-refin.branch [
+        inl way ↦ inl (way.if-refin.is,
+          ap generics.W-Width.value way.value-is
+          ∙ way.down.ensures.value
+          ∙ ap₂ (λ word above. word / 2 ^ above) way.reversed.ensures.value
+              (known.above.is ∙ ap (λ bits. bits - known.args.algorithm.now.width) known.bits.ensures.value))
+      | inr way ↦ inr (way.if-refin.is,
+          ap generics.W-Width.value way.value-is
+          ∙ way.up.ensures.value
+          ∙ ap (λ above. generics.W-Width.value known.args.register * 2 ^ above % 2 ^ generics.W-Width.bits)
+              (known.above.is ∙ ap (λ bits. bits - known.args.algorithm.now.width) known.bits.ensures.value))
+      ])
+    ∙ start_is known.args.algorithm.now.refin known.args.algorithm.now.width generics.W-Width.bits _ known.requires.1
+
+pub width-shown-returns {𝓁} : width-shown-returns-goal {𝓁}
+unfolding shown
+width-shown-returns generics known =
+    known.xor.ensures.value
+    ∙ ap (λ it. bit_xor it (generics.W-Width.value known.args.algorithm.now.xorout))
+        (shown_steps known.args.algorithm.now.refin known.args.algorithm.now.refout known.args.algorithm.now.width
+            generics.W-Width.bits (generics.W-Width.value known.args.word)
+          (generics.W-Width.value known.if-refin-refout.word) (generics.W-Width.value known.if-not-refout.word)
+              known.requires.fits.1 known.requires.stored
+          (chosen (beq known.args.algorithm.now.refin known.args.algorithm.now.refout) _ _ _
+            (elim known.if-refin-refout.branch [
+              inl way ↦ inr (way.if-refin-refout.is, ap generics.W-Width.value way.word-is
+                  ∙ way.reversed-word.ensures.value)
+            | inr way ↦ inl (way.if-refin-refout.is, ap generics.W-Width.value way.word-is)
+            ]))
+          (chosen known.args.algorithm.now.refout _ _ _
+            (elim known.if-not-refout.branch [
+              inl way ↦ inr (way.if-not-refout.is,
+                ap generics.W-Width.value way.word-is
+                ∙ way.down-word.ensures.value
+                ∙ ap (λ bits. (generics.W-Width.value
+                    known.if-refin-refout.word) / 2 ^ (bits - known.args.algorithm.now.width)) way.bits.ensures.value)
+            | inr way ↦ inl (way.if-not-refout.is, ap generics.W-Width.value way.word-is)
+            ])))
+
+pub width-lead-returns {𝓁} : width-lead-returns-goal {𝓁}
+width-lead-returns generics known =
+    elim known.if-below-bits.branch [
+      inl way ↦ way.value-is
+        ∙ lead_none known.args.refin generics.W-Width.bits (generics.W-Width.value known.args.word) known.args.place
+            known.requires.small
+            (omega (way.if-below-bits.is, known.below.is, known.bits.ensures.value))
+    | inr way ↦ way.value-is
+        ∙ chosen known.args.refin _ _ _
+            (elim way.if-refin.branch [
+              inl arm ↦ inl (arm.if-refin.is,
+                arm.value-is
+                ∙ arm.low_byte.ensures.value
+                ∙ ap (λ n. n % 256)
+                    (arm.down.ensures.value ∙ ap (λ below. (generics.W-Width.value known.args.word) / 2 ^ below)
+                        known.below.is))
+            | inr arm ↦ inr (arm.if-refin.is,
+                arm.value-is
+                ∙ arm.low_byte-else-refin.ensures.value
+                ∙ ap (λ n. n % 256)
+                    (arm.down-else-refin.ensures.value
+                      ∙ ap₂ (λ bits below. (generics.W-Width.value known.args.word) / 2 ^ (bits - 8 - below))
+                          arm.bits-else-refin.ensures.value known.below.is))
+            ])
+        ∙ lead_some known.args.refin generics.W-Width.bits (generics.W-Width.value known.args.word) known.args.place
+            (omega (generics.W-Width.size, way.if-below-bits.is, known.below.is, known.bits.ensures.value))
+    ]
+
+pub width-rest-returns {𝓁} : width-rest-returns-goal {𝓁}
+width-rest-returns generics known =
+    elim known.if-bits-le8.branch [
+      inl way ↦ ap generics.W-Width.value way.value-is
+        ∙ way.of_byte.ensures.value
+        ∙ rest_none known.args.refin generics.W-Width.bits (generics.W-Width.value known.args.word) known.requires
+            (omega (way.if-bits-le8.is, known.bits.ensures.value))
+    | inr way ↦ ap generics.W-Width.value way.value-is
+        ∙ chosen known.args.refin _ _ _
+            (elim way.if-refin.branch [
+              inl arm ↦ inl (arm.if-refin.is, ap generics.W-Width.value arm.value-is ∙ arm.down.ensures.value)
+            | inr arm ↦ inr (arm.if-refin.is, ap generics.W-Width.value arm.value-is ∙ arm.up.ensures.value)
+            ])
+        ∙ rest_some known.args.refin generics.W-Width.bits (generics.W-Width.value known.args.word)
+            generics.W-Width.size.1 known.requires
+    ]
+
+-- ---- Bits and entries
+
+pub implementation-shifted-returns {𝓁} : implementation-shifted-returns-goal {𝓁}
+implementation-shifted-returns generics known =
+    chosen known.args.refin _ _ _
+      (elim known.if-refin.branch [
+        inl way ↦ inl (way.if-refin.is,
+          ap generics.W-Width.value way.value-is
+          ∙ way.xor.ensures.value
+          ∙ ap₂ bit_xor way.down.ensures.value
+              (way.only_if.ensures.value ∙ ap (λ n. cond (eqb (n % 2) 1) (generics.W-Width.value known.args.poly) 0)
+                  way.low_byte.ensures.value))
+      | inr way ↦ inr (way.if-refin.is,
+          ap generics.W-Width.value way.value-is
+          ∙ way.xor-else-refin.ensures.value
+          ∙ ap₂ bit_xor way.up.ensures.value
+              (way.only_if-else-refin.ensures.value
+                ∙ ap (λ n. cond (eqb n 1) (generics.W-Width.value known.args.poly) 0)
+                    (way.low_byte-else-refin.ensures.value
+                      ∙ ap (λ n. n % 256)
+                          (way.down-else-refin.ensures.value
+                            ∙ ap (λ bits. (generics.W-Width.value known.args.word) / 2 ^ (bits - 1))
+                                way.bits.ensures.value))))
+      ])
+    ∙ shifted_is known.args.refin generics.W-Width.bits (generics.W-Width.value known.args.word)
+        (generics.W-Width.value known.args.poly) (omega generics.W-Width.size) known.requires.word known.requires.poly
+
+pub implementation-entry-shifted-one-requires-clause-word {𝓁} :
+    implementation-entry-shifted-one-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-one-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    small_word
+
+pub implementation-entry-shifted-two-requires-clause-word {𝓁} :
+    implementation-entry-shifted-two-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-two-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    small_one
+
+pub implementation-entry-shifted-three-requires-clause-word {𝓁} :
+    implementation-entry-shifted-three-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-three-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    let small_two : generics.W-Width.value known.shifted-two.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_one known.shifted-two.ensures.value in
+    small_two
+
+pub implementation-entry-shifted-four-requires-clause-word {𝓁} :
+    implementation-entry-shifted-four-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-four-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    let small_two : generics.W-Width.value known.shifted-two.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_one known.shifted-two.ensures.value in
+    let small_three : generics.W-Width.value known.shifted-three.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_two known.shifted-three.ensures.value in
+    small_three
+
+pub implementation-entry-shifted-five-requires-clause-word {𝓁} :
+    implementation-entry-shifted-five-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-five-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    let small_two : generics.W-Width.value known.shifted-two.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_one known.shifted-two.ensures.value in
+    let small_three : generics.W-Width.value known.shifted-three.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_two known.shifted-three.ensures.value in
+    let small_four : generics.W-Width.value known.shifted-four.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_three known.shifted-four.ensures.value in
+    small_four
+
+pub implementation-entry-shifted-six-requires-clause-word {𝓁} :
+    implementation-entry-shifted-six-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-six-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    let small_two : generics.W-Width.value known.shifted-two.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_one known.shifted-two.ensures.value in
+    let small_three : generics.W-Width.value known.shifted-three.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_two known.shifted-three.ensures.value in
+    let small_four : generics.W-Width.value known.shifted-four.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_three known.shifted-four.ensures.value in
+    let small_five : generics.W-Width.value known.shifted-five.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_four known.shifted-five.ensures.value in
+    small_five
+
+pub implementation-entry-shifted-seven-requires-clause-word {𝓁} :
+    implementation-entry-shifted-seven-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-seven-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    let small_two : generics.W-Width.value known.shifted-two.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_one known.shifted-two.ensures.value in
+    let small_three : generics.W-Width.value known.shifted-three.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_two known.shifted-three.ensures.value in
+    let small_four : generics.W-Width.value known.shifted-four.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_three known.shifted-four.ensures.value in
+    let small_five : generics.W-Width.value known.shifted-five.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_four known.shifted-five.ensures.value in
+    let small_six : generics.W-Width.value known.shifted-six.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_five known.shifted-six.ensures.value in
+    small_six
+
+pub implementation-entry-shifted-requires-clause-word {𝓁} : implementation-entry-shifted-requires-clause-word-goal {𝓁}
+implementation-entry-shifted-requires-clause-word generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let small_word : generics.W-Width.value known.if-refin.word < 2 ^ bits = rw word (turned-lt refin bits x small) in
+    let small_one : generics.W-Width.value known.shifted-one.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_word known.shifted-one.ensures.value in
+    let small_two : generics.W-Width.value known.shifted-two.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_one known.shifted-two.ensures.value in
+    let small_three : generics.W-Width.value known.shifted-three.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_two known.shifted-three.ensures.value in
+    let small_four : generics.W-Width.value known.shifted-four.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_three known.shifted-four.ensures.value in
+    let small_five : generics.W-Width.value known.shifted-five.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_four known.shifted-five.ensures.value in
+    let small_six : generics.W-Width.value known.shifted-six.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_five known.shifted-six.ensures.value in
+    let small_seven : generics.W-Width.value known.shifted-seven.result < 2 ^ bits =
+      next-lt refin bits p _ _ small_poly small_six known.shifted-seven.ensures.value in
+    small_seven
+
+pub implementation-entry-returns {𝓁} : implementation-entry-returns-goal {𝓁}
+unfolding after
+implementation-entry-returns generics known =
+    let refin = known.args.refin in
+    let bits = generics.W-Width.bits in
+    let p = turned refin bits (generics.W-Width.value known.args.poly) in
+    let small_poly : p < 2 ^ bits = turned-lt refin bits (generics.W-Width.value known.args.poly) known.requires in
+    let x = turned refin 8 known.args.byte in
+    let small : x < 2 ^ bits = turned8-lt refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    let word : generics.W-Width.value known.if-refin.word ≡ turned refin bits x =
+      chosen refin _ _ _
+        (elim known.if-refin.branch [
+          inl way ↦ inl (way.if-refin.is, ap generics.W-Width.value way.word-is ∙ way.of_byte-word.ensures.value)
+        | inr way ↦ inr (way.if-refin.is,
+            ap generics.W-Width.value way.word-is
+            ∙ way.up-word.ensures.value
+            ∙ ap₂ (λ byte bits. byte * 2 ^ (bits - 8) % 2 ^ generics.W-Width.bits) way.of_byte.ensures.value
+                way.bits.ensures.value)
+        ])
+      ∙ placed refin bits known.args.byte generics.W-Width.size.1 known.ranges.byte in
+    once_more refin bits p 7 x _ _ small_poly small
+      (once_more refin bits p 6 x _ _ small_poly small
+      (once_more refin bits p 5 x _ _ small_poly small
+      (once_more refin bits p 4 x _ _ small_poly small
+      (once_more refin bits p 3 x _ _ small_poly small
+      (once_more refin bits p 2 x _ _ small_poly small
+      (once_more refin bits p 1 x _ _ small_poly small
+      (once_more refin bits p 0 x _ _ small_poly small
+      word known.shifted-one.ensures.value) known.shifted-two.ensures.value) known.shifted-three.ensures.value)
+          known.shifted-four.ensures.value) known.shifted-five.ensures.value) known.shifted-six.ensures.value)
+          known.shifted-seven.ensures.value) known.shifted.ensures.value
+
+-- ---- The tables
+
+pub implementation-first-entry-lane-requires {𝓁} : implementation-first-entry-lane-requires-goal {𝓁}
+implementation-first-entry-lane-requires generics known =
+    rw known.poly-poly.ensures.value (turned-lt known.args.algorithm.now.refin generics.W-Width.bits _
+        (reflected-small (numbers generics.W-Width.value known.args.algorithm.now) generics.W-Width.bits
+        known.requires.1))
+
+pub implementation-first-loop-i-preserved {𝓁} : implementation-first-loop-i-preserved-goal {𝓁}
+implementation-first-loop-i-preserved generics known =
+    (omega,
+      one_more (λ byte word. generics.W-Width.value word
+          ≡ entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) 0 byte)
+        known.loop-i.lane known.loop-i.i known.i.result known.entry-lane.result known.loop-i.invariant.1 known.i.is
+        (entry_is generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) _ known.loop-i.i _
+            known.requires.1 known.poly-poly.ensures.value known.entry-lane.ensures.value))
+
+pub implementation-first-returns {𝓁} : implementation-first-returns-goal {𝓁}
+implementation-first-returns generics known byte word found =
+    known.loop-i.invariant.1 byte word
+      (omega (at_bound known.loop-i.lane byte found, known.ranges-loop-i.lane-length, known.loop-i-test.is)) found
+
+pub implementation-next-lead-requires-clause-small {𝓁} : implementation-next-lead-requires-clause-small-goal {𝓁}
+implementation-next-lead-requires-clause-small generics known =
+    let from = known.requires.lane in
+    let is = from.1 known.loop-i.i known.element-lane.value known.element-lane.is in
+    entry-lt generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) from.0 known.loop-i.i _
+        generics.W-Width.size.1 known.requires.fits.1
+      (omega known.loop-i-test.is) is
+
+pub implementation-next-rest-requires {𝓁} : implementation-next-rest-requires-goal {𝓁}
+implementation-next-rest-requires generics known =
+    let from = known.requires.lane in
+    let is = from.1 known.loop-i.i known.element-lane.value known.element-lane.is in
+    entry-lt generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) from.0 known.loop-i.i _
+        generics.W-Width.size.1 known.requires.fits.1
+      (omega known.loop-i-test.is) is
+
+pub implementation-next-loop-i-preserved {𝓁} : implementation-next-loop-i-preserved-goal {𝓁}
+implementation-next-loop-i-preserved generics known =
+    (omega,
+      λ at lane.
+        one_more (λ byte word. generics.W-Width.value word
+            ≡ entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) (at + 1) byte)
+          known.loop-i.next known.loop-i.i known.i.result known.xor-next.result
+          (known.loop-i.invariant.1 at lane) known.i.is
+          (entry_next generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) at
+              known.loop-i.i _ _ _ _ _ generics.W-Width.size.1 known.requires.fits.1
+            (omega known.loop-i-test.is)
+            (lane known.loop-i.i known.element-lane.value known.element-lane.is)
+            known.lead.ensures.value known.rest.ensures.value
+            (known.requires.first known.lead.result known.element-first.value known.element-first.is)
+            known.xor-next.ensures.value))
+
+pub implementation-next-returns {𝓁} : implementation-next-returns-goal {𝓁}
+implementation-next-returns generics known at lane byte word found =
+    known.loop-i.invariant.1 at lane byte word
+      (omega (at_bound known.loop-i.next byte found, known.ranges-loop-i.next-length, known.loop-i-test.is)) found
+
+pub implementation-sixteen_lanes-loop-i-init {𝓁} : implementation-sixteen_lanes-loop-i-init-goal {𝓁}
+implementation-sixteen_lanes-loop-i-init generics known =
+    (omega, omega,
+      λ lane words below found.
+        let none : 0 ≡ lane = omega below in
+        let same = replicated 16 known.first-first.result words lane found in
+        subst (λ k. IsLane generics.W-Width.value generics.W-Width.bits
+            (numbers generics.W-Width.value known.args.algorithm.now) k words) none
+            (subst (IsLane generics.W-Width.value generics.W-Width.bits
+            (numbers generics.W-Width.value known.args.algorithm.now) 0) same known.first-first.ensures.value))
+
+pub implementation-sixteen_lanes-next-lanes-requires-clause-lane {𝓁} :
+    implementation-sixteen_lanes-next-lanes-requires-clause-lane-goal {𝓁}
+implementation-sixteen_lanes-next-lanes-requires-clause-lane generics known =
+    (known.loop-i.i - 1,
+      known.loop-i.invariant.2 (known.loop-i.i - 1) known.element-lanes.value (omega known.loop-i.invariant.0)
+        known.element-lanes.is)
+
+pub implementation-sixteen_lanes-loop-i-preserved {𝓁} : implementation-sixteen_lanes-loop-i-preserved-goal {𝓁}
+implementation-sixteen_lanes-loop-i-preserved generics known =
+    let same : known.loop-i.i - 1 + 1 ≡ known.loop-i.i = omega known.loop-i.invariant.0 in
+    (omega, omega,
+      one_more (IsLane generics.W-Width.value generics.W-Width.bits
+          (numbers generics.W-Width.value known.args.algorithm.now)) known.loop-i.lanes known.loop-i.i known.i.result
+          known.next-lanes.result
+        known.loop-i.invariant.2 known.i.is
+        (subst (λ k. IsLane generics.W-Width.value generics.W-Width.bits
+            (numbers generics.W-Width.value known.args.algorithm.now) k known.next-lanes.result) same
+          (known.next-lanes.ensures.value (known.loop-i.i - 1)
+            (known.loop-i.invariant.2 (known.loop-i.i - 1) known.element-lanes.value (omega known.loop-i.invariant.0)
+              known.element-lanes.is))))
+
+pub implementation-sixteen_lanes-returns {𝓁} : implementation-sixteen_lanes-returns-goal {𝓁}
+implementation-sixteen_lanes-returns generics known lane words found =
+    known.loop-i.invariant.2 lane words
+      (omega (at_bound known.loop-i.lanes lane found, known.ranges-loop-i.lanes-length, known.loop-i-test.is)) found
+
+-- ---- Bytes
+
+pub implementation-impl-Implementation-W-for-Table-0-update-entry-requires {𝓁} :
+    implementation-impl-Implementation-W-for-Table-0-update-entry-requires-goal {𝓁}
+implementation-impl-Implementation-W-for-Table-0-update-entry-requires generics known =
+    rw known.poly-poly.ensures.value (turned-lt known.args.algorithm.now.refin generics.W-Width.bits _
+        (reflected-small (numbers generics.W-Width.value known.args.algorithm.now) generics.W-Width.bits
+        known.requires.fits.1))
+
+pub implementation-impl-Implementation-W-for-Table-0-update-loop-byte-preserved {𝓁} :
+    implementation-impl-Implementation-W-for-Table-0-update-loop-byte-preserved-goal {𝓁}
+implementation-impl-Implementation-W-for-Table-0-update-loop-byte-preserved generics known =
+    let left : known.loop-byte.byte-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let lead = known.lead.ensures.value in
+    let rest = known.rest.ensures.value in
+    let step = byte_step known.args.algorithm.now.refin generics.W-Width.bits
+        (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+        (generics.W-Width.value known.loop-byte.word) known.in-Some.field-0.now _ known.borrow-next.new
+        generics.W-Width.size.1 (reflected-small (numbers generics.W-Width.value known.args.algorithm.now)
+            generics.W-Width.bits known.requires.fits.1) known.loop-byte.invariant.0 known.ranges-byte.byte
+        (known.xor-word.ensures.value
+          ∙ ap₂ bit_xor
+              (entry_is generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) _ _ _
+                  known.requires.fits.1 known.poly-poly.ensures.value known.entry.ensures.value
+                ∙ ap (λ it. entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) 0
+                    (bit_xor known.in-Some.field-0.now it)) lead)
+              rest) in
+    (step.0,
+      step.1
+      ∙ ap (λ it. register (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+          (turned known.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value known.loop-byte.word))
+          (map (turned known.args.algorithm.now.refin 8) it)) (sym left)
+      ∙ known.loop-byte.invariant.1)
+
+pub implementation-impl-Implementation-W-for-Table-0-update-returns {𝓁} :
+    implementation-impl-Implementation-W-for-Table-0-update-returns-goal {𝓁}
+implementation-impl-Implementation-W-for-Table-0-update-returns generics known =
+    let none : known.loop-byte.byte-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    all_done known.args.algorithm.now.refin generics.W-Width.bits
+        (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+        (generics.W-Width.value known.loop-byte.word) _ known.loop-byte.invariant.0
+      (ap (λ it. register (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+          (turned known.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value known.loop-byte.word))
+          (map (turned known.args.algorithm.now.refin 8) it))
+          (sym none)
+        ∙ known.loop-byte.invariant.1)
+
+pub implementation-bytewise-loop-byte-preserved {𝓁} : implementation-bytewise-loop-byte-preserved-goal {𝓁}
+implementation-bytewise-loop-byte-preserved generics known =
+    let left : known.loop-byte.byte-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let lead = (known.lead.ensures.value ∙ ap (λ r. turned r 8
+        (turned r generics.W-Width.bits (generics.W-Width.value known.loop-byte.word) / 2 ^ (8 * 0) % 256))
+        known.requires.refin) in
+    let rest = (known.rest.ensures.value ∙ ap (λ r. turned r generics.W-Width.bits
+        (turned r generics.W-Width.bits (generics.W-Width.value known.loop-byte.word) / 2 ^ 8)) known.requires.refin) in
+    let step = byte_step known.args.algorithm.now.refin generics.W-Width.bits
+        (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+        (generics.W-Width.value known.loop-byte.word) known.in-Some.field-0.now _ known.borrow-next.new
+        generics.W-Width.size.1 (reflected-small (numbers generics.W-Width.value known.args.algorithm.now)
+            generics.W-Width.bits known.requires.fits.1) known.loop-byte.invariant.0 known.ranges-byte.byte
+        (known.xor-word.ensures.value
+          ∙ ap₂ bit_xor
+              (known.requires.lane _ known.element-lane.value known.element-lane.is
+                ∙ ap (λ it. entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) 0
+                    (bit_xor known.in-Some.field-0.now it)) lead)
+              rest) in
+    (step.0,
+      step.1
+      ∙ ap (λ it. register (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+          (turned known.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value known.loop-byte.word))
+          (map (turned known.args.algorithm.now.refin 8) it)) (sym left)
+      ∙ known.loop-byte.invariant.1)
+
+pub implementation-bytewise-returns {𝓁} : implementation-bytewise-returns-goal {𝓁}
+implementation-bytewise-returns generics known =
+    let none : known.loop-byte.byte-iterator ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    all_done known.args.algorithm.now.refin generics.W-Width.bits
+        (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+        (generics.W-Width.value known.loop-byte.word) _ known.loop-byte.invariant.0
+      (ap (λ it. register (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+          (turned known.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value known.loop-byte.word))
+          (map (turned known.args.algorithm.now.refin 8) it))
+          (sym none)
+        ∙ known.loop-byte.invariant.1)
+
+pub implementation-sliced-loop-rest-preserved {𝓁} : implementation-sliced-loop-rest-preserved-goal {𝓁}
+implementation-sliced-loop-rest-preserved generics known =
+    let front = known.element-rest.value ∷ known.element-rest-2.value ∷ known.element-rest-3.value
+        ∷ known.element-rest-4.value ∷ known.element-rest-5.value ∷ known.element-rest-6.value ∷ known.element-rest-7.value
+        ∷ known.element-rest-8.value ∷ known.element-rest-9.value ∷ known.element-rest-10.value
+        ∷ known.element-rest-11.value ∷ known.element-rest-12.value ∷ known.element-rest-13.value
+        ∷ known.element-rest-14.value ∷ known.element-rest-15.value ∷ known.element-rest-16.value ∷ [] in
+    let left : known.loop-rest.rest.now ≡ front ++ known.middle-others.result.now =
+      known.element-rest.starts ∙ ap (λ it. known.element-rest.value ∷ it)
+        (known.element-rest-2.starts ∙ ap (λ it. known.element-rest-2.value ∷ it)
+        (known.element-rest-3.starts ∙ ap (λ it. known.element-rest-3.value ∷ it)
+        (known.element-rest-4.starts ∙ ap (λ it. known.element-rest-4.value ∷ it)
+        (known.element-rest-5.starts ∙ ap (λ it. known.element-rest-5.value ∷ it)
+        (known.element-rest-6.starts ∙ ap (λ it. known.element-rest-6.value ∷ it)
+        (known.element-rest-7.starts ∙ ap (λ it. known.element-rest-7.value ∷ it)
+        (known.element-rest-8.starts ∙ ap (λ it. known.element-rest-8.value ∷ it)
+        (known.element-rest-9.starts ∙ ap (λ it. known.element-rest-9.value ∷ it)
+        (known.element-rest-10.starts ∙ ap (λ it. known.element-rest-10.value ∷ it)
+        (known.element-rest-11.starts ∙ ap (λ it. known.element-rest-11.value ∷ it)
+        (known.element-rest-12.starts ∙ ap (λ it. known.element-rest-12.value ∷ it)
+        (known.element-rest-13.starts ∙ ap (λ it. known.element-rest-13.value ∷ it)
+        (known.element-rest-14.starts ∙ ap (λ it. known.element-rest-14.value ∷ it)
+        (known.element-rest-15.starts ∙ ap (λ it. known.element-rest-15.value ∷ it)
+        (known.element-rest-16.starts ∙ ap (λ it. known.element-rest-16.value ∷ it)
+        (known.middle-others.ensures.rest)))))))))))))))) in
+    let lead : (lane place byte lead : ℕ)
+        → lead ≡ turned known.args.refin 8 (turned known.args.refin generics.W-Width.bits
+            (generics.W-Width.value known.loop-rest.word) / 2 ^ (8 * place) % 256)
+        → entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) lane
+            (bit_xor byte lead)
+        ≡ entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) lane
+            (bit_xor byte (turned known.args.algorithm.now.refin 8
+                (turned known.args.algorithm.now.refin generics.W-Width.bits
+                (generics.W-Width.value known.loop-rest.word) / 2 ^ (8 * place) % 256))) =
+      λ lane place byte lead is.
+        ap (λ it. entry generics.W-Width.bits (numbers generics.W-Width.value known.args.algorithm.now) lane
+            (bit_xor byte it))
+          (is ∙ ap (λ r. turned r 8 (turned r generics.W-Width.bits
+              (generics.W-Width.value known.loop-rest.word) / 2 ^ (8 * place) % 256)) known.requires.refin) in
+    let step = block_step known.args.algorithm.now.refin generics.W-Width.bits
+        (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+        (generics.W-Width.value known.loop-rest.word) _ front known.middle-others.result.now
+        generics.W-Width.size.1 (reflected-small (numbers generics.W-Width.value known.args.algorithm.now)
+            generics.W-Width.bits known.requires.fits.1) known.loop-rest.invariant.0
+        (subst AreBytes left known.ranges-loop-rest.rest-items)
+        (known.xor-word.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-13.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-12.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-11.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-10.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-9.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-8.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-7.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-6.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-5.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-4.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-3.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16-2.ensures.value ∙ ap₂ bit_xor
+      (known.xor-then-len-ge16.ensures.value ∙ ap₂ bit_xor
+      (known.xor.ensures.value ∙ ap₂ bit_xor
+      (known.at.ensures.value ∙ lead 15 0 known.element-rest.value _ known.lead.ensures.value)
+      (known.at-then-len-ge16.ensures.value ∙ lead 14 1 known.element-rest-2.value _
+          known.lead-then-len-ge16.ensures.value))
+      (known.at-then-len-ge16-2.ensures.value ∙ lead 13 2 known.element-rest-3.value _
+          known.lead-then-len-ge16-2.ensures.value))
+      (known.at-then-len-ge16-3.ensures.value ∙ lead 12 3 known.element-rest-4.value _
+          known.lead-then-len-ge16-3.ensures.value))
+      (known.at-then-len-ge16-4.ensures.value ∙ lead 11 4 known.element-rest-5.value _
+          known.lead-then-len-ge16-4.ensures.value))
+      (known.at-then-len-ge16-5.ensures.value ∙ lead 10 5 known.element-rest-6.value _
+          known.lead-then-len-ge16-5.ensures.value))
+      (known.at-then-len-ge16-6.ensures.value ∙ lead 9 6 known.element-rest-7.value _
+          known.lead-then-len-ge16-6.ensures.value))
+      (known.at-then-len-ge16-7.ensures.value ∙ lead 8 7 known.element-rest-8.value _
+          known.lead-then-len-ge16-7.ensures.value))
+      (known.at-then-len-ge16-8.ensures.value ∙ lead 7 8 known.element-rest-9.value _
+          known.lead-then-len-ge16-8.ensures.value))
+      (known.at-then-len-ge16-9.ensures.value ∙ lead 6 9 known.element-rest-10.value _
+          known.lead-then-len-ge16-9.ensures.value))
+      (known.at-then-len-ge16-10.ensures.value ∙ lead 5 10 known.element-rest-11.value _
+          known.lead-then-len-ge16-10.ensures.value))
+      (known.at-then-len-ge16-11.ensures.value ∙ lead 4 11 known.element-rest-12.value _
+          known.lead-then-len-ge16-11.ensures.value))
+      (known.at-then-len-ge16-12.ensures.value ∙ lead 3 12 known.element-rest-13.value _
+          known.lead-then-len-ge16-12.ensures.value))
+      (known.at-then-len-ge16-13.ensures.value ∙ lead 2 13 known.element-rest-14.value _
+          known.lead-then-len-ge16-13.ensures.value))
+      (known.at-then-len-ge16-14.ensures.value ∙ lead 1 14 known.element-rest-15.value _
+          known.lead-then-len-ge16-14.ensures.value))
+      (known.at-then-len-ge16-15.ensures.value ∙ lead 0 15 known.element-rest-16.value _
+          known.lead-then-len-ge16-15.ensures.value)
+          ∙ sixteen known.args.algorithm.now.refin generics.W-Width.bits
+              (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+              (generics.W-Width.value known.loop-rest.word) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+              generics.W-Width.size.2 known.loop-rest.invariant.0) in
+    (step.0,
+      step.1
+      ∙ ap (λ it. register (reflected (numbers generics.W-Width.value known.args.algorithm.now))
+          (turned known.args.algorithm.now.refin generics.W-Width.bits (generics.W-Width.value known.loop-rest.word))
+          (map (turned known.args.algorithm.now.refin 8) it)) (sym left)
+      ∙ known.loop-rest.invariant.1)
+
+-- ---- The CRC
+
+pub impl-Crc-W-I-checksum-update-requires-clause-small {𝓁} : impl-Crc-W-I-checksum-update-requires-clause-small-goal {𝓁}
+impl-Crc-W-I-checksum-update-requires-clause-small generics known =
+    let alg = numbers generics.W-Width.value known.args.self.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges.self-invariant.fits.1 in
+    let r = start alg.width alg.init in
+    let begin = stored-start bits alg alg.init _ known.start-start.ensures.value in
+    kept-lt bits alg r _ fits begin
+
+pub impl-Crc-W-I-checksum-shown-requires-clause-stored {𝓁} : impl-Crc-W-I-checksum-shown-requires-clause-stored-goal {𝓁}
+impl-Crc-W-I-checksum-shown-requires-clause-stored generics known =
+    let alg = numbers generics.W-Width.value known.args.self.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges.self-invariant.fits.1 in
+    let r = start alg.width alg.init in
+    let begin = stored-start bits alg alg.init _ known.start-start.ensures.value in
+    let end = divided bits alg r _ _ known.args.bytes.now fits known.ranges.bytes-items begin
+        known.update.ensures.value in
+    kept bits alg _ _ fits end
+
+pub impl-Crc-W-I-checksum-returns {𝓁} : impl-Crc-W-I-checksum-returns-goal {𝓁}
+impl-Crc-W-I-checksum-returns generics known =
+    let alg = numbers generics.W-Width.value known.args.self.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges.self-invariant.fits.1 in
+    let r = start alg.width alg.init in
+    let begin = stored-start bits alg alg.init _ known.start-start.ensures.value in
+    let end = divided bits alg r _ _ known.args.bytes.now fits known.ranges.bytes-items begin
+        known.update.ensures.value in
+    known.shown.ensures.value
+    ∙ ap (shown alg)
+        (holds bits alg _ _ fits (fed-lt alg r known.args.bytes.now (mod-lt _ (two-pow-pos alg.width))) end)
+
+pub impl-Crc-W-I-digest_with_initial-invariant_of-result {𝓁} :
+    impl-Crc-W-I-digest_with_initial-invariant_of-result-goal {𝓁}
+impl-Crc-W-I-digest_with_initial-invariant_of-result generics known =
+    let alg = numbers generics.W-Width.value known.args.self.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges.self-invariant.fits.1 in
+    let initial = generics.W-Width.value known.args.initial in
+    let r = start alg.width initial in
+    let begin = stored-start bits alg initial _ known.start.ensures.value in
+    record { kept = kept bits alg r _ fits begin }
+
+pub impl-Crc-W-I-digest_with_initial-returns {𝓁} : impl-Crc-W-I-digest_with_initial-returns-goal {𝓁}
+impl-Crc-W-I-digest_with_initial-returns generics known =
+    let alg = numbers generics.W-Width.value known.args.self.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges.self-invariant.fits.1 in
+    let initial = generics.W-Width.value known.args.initial in
+    let r = start alg.width initial in
+    let begin = stored-start bits alg initial _ known.start.ensures.value in
+    ap (λ register. record { algorithm = alg; register = register })
+      (holds bits alg r _ fits (mod-lt _ (two-pow-pos alg.width)) begin)
+
+pub impl-Digest-a-W-I-update-update-value-requires-clause-small {𝓁} :
+    impl-Digest-a-W-I-update-update-value-requires-clause-small-goal {𝓁}
+impl-Digest-a-W-I-update-update-value-requires-clause-small generics known =
+    let alg = numbers generics.W-Width.value known.fields_of-self.crc.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges-fields_of-self.self-crc-invariant.fits.1 in
+    let r = read bits alg (generics.W-Width.value known.fields_of-self.value) in
+    let begin = known.invariant_of-self.kept in
+    kept-lt bits alg r _ fits begin
+
+pub impl-Digest-a-W-I-update-invariant_of-self {𝓁} : impl-Digest-a-W-I-update-invariant_of-self-goal {𝓁}
+impl-Digest-a-W-I-update-invariant_of-self generics known =
+    let alg = numbers generics.W-Width.value known.fields_of-self.crc.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges-fields_of-self.self-crc-invariant.fits.1 in
+    let r = read bits alg (generics.W-Width.value known.fields_of-self.value) in
+    let begin = known.invariant_of-self.kept in
+    let end = divided bits alg r _ _ known.args.bytes.now fits known.ranges.bytes-items begin
+        known.update-value.ensures.value in
+    record { kept = kept bits alg _ _ fits end }
+
+pub impl-Digest-a-W-I-update-returns {𝓁} : impl-Digest-a-W-I-update-returns-goal {𝓁}
+impl-Digest-a-W-I-update-returns generics known =
+    let alg = numbers generics.W-Width.value known.fields_of-self.crc.now.algorithm.now in
+    let bits = generics.W-Width.bits in
+    let fits = known.ranges-fields_of-self.self-crc-invariant.fits.1 in
+    let r = read bits alg (generics.W-Width.value known.fields_of-self.value) in
+    let begin = known.invariant_of-self.kept in
+    let end = divided bits alg r _ _ known.args.bytes.now fits known.ranges.bytes-items begin
+        known.update-value.ensures.value in
+    known.end-self
+    ∙ ap (λ register. record { algorithm = alg; register = register })
+      (holds bits alg _ _ fits (fed-lt alg r known.args.bytes.now (reversed-lt alg.width _)) end)
+    ∙ ap (λ it. continued it known.args.bytes.now) (sym known.fields_of-self.is)

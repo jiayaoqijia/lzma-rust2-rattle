@@ -1,0 +1,18 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_lists
+from Prim.Native.Nat use ℕ, ◌≤◌
+from std.Path use subst, sym
+from Rattle.lzma_rust2.specs use dict_of
+from Rattle.lzma_rust2.specs.Lemmas use dict_of-least
+from Rattle.example.crate.needs use window-returns-goal
+
+pub ruleset default_tactic = (auto, with_lists)
+
+-- The lemma for callers says what the contract of `window` needs.
+pub window-returns {𝓁} : window-returns-goal {𝓁}
+window-returns known = subst (λ x. 4096 ≤ x) (sym known.dict_of.ensures.value) (dict_of-least known.args.b)

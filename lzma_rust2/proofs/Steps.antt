@@ -1,0 +1,104 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts about single steps of the definition, which the answers cite.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, inl, inr, ◌⊎◌
+from native.Bool use leb-eq-true_iff, leb-eq-false_iff, ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff
+from native.List use get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, set, get_or-set_same, get_or-set-ne, set_of_length-le
+from std.Path use ap, refl, subst, sym, ◌∙◌, Path
+from Rattle.lzma_rust2.specs use Coder, at, norm, bit, bit_at, bound, small, mlit, tree_go
+
+-- An element that a read found is the one that `get_or` gives.
+pub elem-or : (l : List ℕ) (n v : ℕ) → get_elem? l n ≡ Some v → get_or l n 0 ≡ v
+elem-or l n v h =
+    let cases : (n < length l) ⊎ (length l ≤ n) = omega in
+    elim cases [
+    | inl lt ↦ cc (h, get_elem?-eq-get_or l 0 lt)
+    | inr ge ↦ absurd (cc (h, get_elem?-eq-none l ge))
+    ]
+
+-- Four equal parts make equal decoders.
+pub quad : {a a' b b' c c' : ℕ} {d d' : Bool} → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d' → Path Coder (a, b, c, d) (a', b', c', d')
+quad p q r t = rw (p, q, r, t) refl
+
+pub norm-keep : (inp : List ℕ) (s : Coder) → 16777216 ≤ s.0 → norm inp s ≡ s
+norm-keep inp s h =
+    ap (λ t. cond t (cond (ltb s.2 (length inp))
+        (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+        (s.0 * 256, s.1 * 256 % 4294967296, s.2, true)) s) ((ltb-eq-false_iff s.0 16777216).1 h)
+
+pub norm-read : (inp : List ℕ) (s : Coder) → s.0 < 16777216 → s.2 < length inp
+  → norm inp s ≡ (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+norm-read inp s h1 h2 =
+    ap (λ t. cond t (cond (ltb s.2 (length inp))
+        (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+        (s.0 * 256, s.1 * 256 % 4294967296, s.2, true)) s) ((ltb-eq-true_iff s.0 16777216).1 h1)
+    ∙ ap (λ t. cond t
+        (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+        (s.0 * 256, s.1 * 256 % 4294967296, s.2, true)) ((ltb-eq-true_iff s.2 (length inp)).1 h2)
+
+pub norm-past : (inp : List ℕ) (s : Coder) → s.0 < 16777216 → length inp ≤ s.2
+  → norm inp s ≡ (s.0 * 256, s.1 * 256 % 4294967296, s.2, true)
+norm-past inp s h1 h2 =
+    ap (λ t. cond t (cond (ltb s.2 (length inp))
+        (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+        (s.0 * 256, s.1 * 256 % 4294967296, s.2, true)) s) ((ltb-eq-true_iff s.0 16777216).1 h1)
+    ∙ ap (λ t. cond t
+        (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+        (s.0 * 256, s.1 * 256 % 4294967296, s.2, true)) ((ltb-eq-false_iff s.2 (length inp)).1 h2)
+
+pub bit-zero : (inp : List ℕ) (s : Coder) (q : ℕ) → s.1 < bound s.0 q
+  → bit inp s q ≡ (0, norm inp (bound s.0 q, s.1, s.2, s.3), q + (2048 - q) / 32)
+bit-zero inp s q h =
+    ap (λ t. cond t
+        (0, norm inp (bound s.0 q, s.1, s.2, s.3), q + (2048 - q) / 32)
+        (1, norm inp (s.0 - bound s.0 q, s.1 - bound s.0 q, s.2, s.3), q - q / 32)) ((ltb-eq-true_iff s.1 (bound s.0 q)).1 h)
+
+pub bit-one : (inp : List ℕ) (s : Coder) (q : ℕ) → bound s.0 q ≤ s.1
+  → bit inp s q ≡ (1, norm inp (s.0 - bound s.0 q, s.1 - bound s.0 q, s.2, s.3), q - q / 32)
+bit-one inp s q h =
+    ap (λ t. cond t
+        (0, norm inp (bound s.0 q, s.1, s.2, s.3), q + (2048 - q) / 32)
+        (1, norm inp (s.0 - bound s.0 q, s.1 - bound s.0 q, s.2, s.3), q - q / 32)) ((ltb-eq-false_iff s.1 (bound s.0 q)).1 h)
+
+-- A probability of at most 2048 keeps all of them small.
+pub small-set : (ps : List ℕ) (i v : ℕ) → small ps → v ≤ 2048 → small (set ps i v)
+small-set ps i v h hv = λ j.
+    let c1 : (i < length ps) ⊎ (length ps ≤ i) = omega in
+    elim c1 [
+    | inr ge ↦ subst (λ l. get_or l j 0 ≤ 2048) (sym (set_of_length-le ps i v ge)) (h j)
+    | inl lt ↦
+        let c2 : (i ≡ j) ⊎ ((i < j) ⊎ (j < i)) = omega in
+        elim c2 [
+        | inl e ↦ subst (λ k. get_or (set ps i v) k 0 ≤ 2048) e
+            (subst (λ x. x ≤ 2048) (sym (get_or-set_same ps i v 0 lt)) hv)
+        | inr n ↦ subst (λ x. x ≤ 2048) (sym (get_or-set-ne ps i j v 0 (λ e. elim n [ | inl a ↦ absurd (omega (a, e)) | inr b ↦ absurd (omega (b, e)) ]))) (h j)
+        ]
+    ]
+
+-- A matched literal goes on with the match byte while the bits agree, and as a plain tree after.
+pub mlit-same : (inp : List ℕ) (s : Coder) (ps : List ℕ) (base mb k sym : ℕ)
+  → mb / 2 ^ k % 2 ≡ (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).0
+  → mlit inp s ps base mb (suc k) sym
+    ≡ mlit inp (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).1
+        (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).2 base mb k
+        (2 * sym + (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).0)
+mlit-same inp s ps base mb k sym h =
+    let o : ℕ × Coder × List ℕ = bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym) in
+    ap (λ t. cond t (mlit inp o.1 o.2 base mb k (2 * sym + o.0)) (tree_go inp o.1 o.2 base k (2 * sym + o.0)))
+      ((eqb-eq-true_iff (mb / 2 ^ k % 2) o.0).1 h)
+
+pub mlit-differ : (inp : List ℕ) (s : Coder) (ps : List ℕ) (base mb k sym : ℕ)
+  → mb / 2 ^ k % 2 ≢ (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).0
+  → mlit inp s ps base mb (suc k) sym
+    ≡ tree_go inp (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).1
+        (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).2 base k
+        (2 * sym + (bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym)).0)
+mlit-differ inp s ps base mb k sym h =
+    let o : ℕ × Coder × List ℕ = bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ k % 2) + sym) in
+    ap (λ t. cond t (mlit inp o.1 o.2 base mb k (2 * sym + o.0)) (tree_go inp o.1 o.2 base k (2 * sym + o.0)))
+      ((eqb-eq-false_iff (mb / 2 ^ k % 2) o.0).1 h)

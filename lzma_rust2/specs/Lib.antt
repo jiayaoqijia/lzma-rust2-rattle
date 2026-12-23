@@ -1,0 +1,660 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the decoder computes, piece by piece, as the LZMA specification and the .xz file format define it.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌*◌,
+    ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, take, drop
+from native.List use get_or, replicate, set
+from Rattle.lzma_rust2.types use Error, Eof, Data, Check, Unsupported, Limit
+from Rattle.crc.specs.Crc use crc as crc_of
+from Rattle.sha256.specs.Fips use sha256 as sha256_of
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+-- ---- The range decoder (LZMA specification, "The range decoder")
+
+-- A range decoder: its range, its code, the place of the next byte of input, and whether it has read past the end.
+abbrev pub Coder : Type 0
+Coder = ℕ × ℕ × ℕ × Bool
+
+-- The byte at place `i`, or 0 past the end.
+abbrev pub at : List ℕ → ℕ → ℕ
+at inp i = get_or inp i 0
+
+-- Normalization: when the range is below 2 ^ 24, both shift left by a byte and the code takes the next byte in.
+abbrev pub norm : List ℕ → Coder → Coder
+norm inp s =
+    cond (ltb s.0 16777216)
+      (cond (ltb s.2 (length inp))
+        (s.0 * 256, s.1 * 256 % 4294967296 + at inp s.2, s.2 + 1, s.3)
+        (s.0 * 256, s.1 * 256 % 4294967296, s.2, true))
+      s
+
+-- Probabilities are of 11 bits, so each is at most 2048.
+abbrev pub small : List ℕ → Type 0
+small ps = (i : ℕ) → get_or ps i 0 ≤ 2048
+
+-- The bound between the two bits, for probability `q` that the bit is 0.
+abbrev pub bound : ℕ → ℕ → ℕ
+bound r q = r / 2048 * q
+
+-- One bit with probability `q`: the bit, the decoder after it is normalized, and the new probability, which moves a
+-- 32nd of the way toward the bit that came.
+abbrev pub bit : List ℕ → Coder → ℕ → ℕ × Coder × ℕ
+bit inp s q =
+    cond (ltb s.1 (bound s.0 q))
+      (0, norm inp (bound s.0 q, s.1, s.2, s.3), q + (2048 - q) / 32)
+      (1, norm inp (s.0 - bound s.0 q, s.1 - bound s.0 q, s.2, s.3), q - q / 32)
+
+-- One bit with the probability at place `i` of `ps`: the bit, the decoder, and the probabilities after it.
+abbrev pub bit_at : List ℕ → Coder → List ℕ → ℕ → ℕ × Coder × List ℕ
+bit_at inp s ps i = let o : ℕ × Coder × ℕ = bit inp s (get_or ps i 0) in (o.0, o.1, set ps i o.2)
+
+-- ---- Bit trees (LZMA specification, "Bit tree decoding")
+
+-- `n` more bits of the tree at `base`, the highest first, after the bits so far in `m`, which starts at 1. The
+-- probability of each bit is at `base + m`.
+abbrev pub tree_go : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+tree_go inp s ps base zero m = (m, s, ps)
+tree_go inp s ps base (suc n) m =
+    let o : ℕ × Coder × List ℕ = bit_at inp s ps (base + m) in tree_go inp o.1 o.2 base n (2 * m + o.0)
+
+-- A number of `n` bits from the tree at `base`, the highest bit first.
+abbrev pub tree : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+tree inp s ps base n = let o : ℕ × Coder × List ℕ = tree_go inp s ps base n 1 in (o.0 - 2 ^ n, o.1, o.2)
+
+-- The same with the lowest bit first: `v` has the `k` bits so far, and `m` walks the tree as before.
+abbrev pub rtree_go : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+rtree_go inp s ps base zero m k v = (v, s, ps)
+rtree_go inp s ps base (suc n) m k v =
+    let o : ℕ × Coder × List ℕ = bit_at inp s ps (base + m) in
+    rtree_go inp o.1 o.2 base n (2 * m + o.0) (k + 1) (v + o.0 * 2 ^ k)
+
+-- A number of `n` bits from the tree at `base`, the lowest bit first.
+abbrev pub rtree : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+rtree inp s ps base n = rtree_go inp s ps base n 1 0 0
+
+-- `n` more direct bits, each of probability one half, after the bits `v` so far. The range halves; the bit is 1 when
+-- the code is at least the new range and less than it plus 2 ^ 31, which is what the specification's
+-- `Code -= Range; t = 0 - (Code >> 31); Code += Range & t` does with 32-bit numbers.
+abbrev pub direct_go : List ℕ → Coder → ℕ → ℕ → ℕ × Coder
+direct_go inp s zero v = (v, s)
+direct_go inp s (suc n) v =
+    cond (leb (s.0 / 2) s.1 && ltb s.1 (s.0 / 2 + 2147483648))
+      (direct_go inp (norm inp (s.0 / 2, s.1 - s.0 / 2, s.2, s.3)) n (2 * v + 1))
+      (direct_go inp (norm inp (s.0 / 2, s.1, s.2, s.3)) n (2 * v))
+
+abbrev pub direct : List ℕ → Coder → ℕ → ℕ × Coder
+direct inp s n = direct_go inp s n 0
+
+-- A literal whose bits are compared with those of the match byte `mb` while they agree (LZMA specification,
+-- "Literal decoding"): `n` bits are left, `sym` has those so far after a leading 1, and the probability of each bit
+-- is at `base + 256 + 256 * matchbit + sym`. At the first bit that differs, the rest is a plain bit tree at `base`.
+abbrev pub mlit : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+mlit inp s ps base mb zero sym = (sym, s, ps)
+mlit inp s ps base mb (suc n) sym =
+    let o : ℕ × Coder × List ℕ = bit_at inp s ps (base + 256 + 256 * (mb / 2 ^ n % 2) + sym) in
+    cond (eqb (mb / 2 ^ n % 2) o.0)
+      (mlit inp o.1 o.2 base mb n (2 * sym + o.0))
+      (tree_go inp o.1 o.2 base n (2 * sym + o.0))
+
+-- ---- The output window and matches
+
+-- What a match of `m` bytes at distance `off` makes of the output `xs`: each byte is the byte `off` places before it,
+-- copied one at a time, so a match may copy bytes that it has just written. (The same definition as in ruzstd-rattle.)
+abbrev pub grow : List ℕ → ℕ → ℕ → List ℕ
+grow xs off zero = xs
+grow xs off (suc m) = grow (xs ++ [ get_or xs (length xs - off) 0 ]) off m
+
+-- ---- The LZMA decoder (LZMA specification, "The LZMA decoding")
+
+-- The state between two symbols: the probabilities, the state of the last symbols (0 to 11), the four repeat
+-- distances (each one less than the distance), and the parameters lc, lp and pb.
+pub record Lz : Type 0 where
+  pub probs : List ℕ
+  pub state : ℕ
+  pub r0 : ℕ
+  pub r1 : ℕ
+  pub r2 : ℕ
+  pub r3 : ℕ
+  pub lc : ℕ
+  pub lp : ℕ
+  pub pb : ℕ
+
+-- The probabilities are kept in one list. Their places:
+--   0     is a match, 16 for each state and position          1333  the lengths of repeated matches, 514
+--   192   is a repeat, one for each state                      1847  the literals, 768 for each context
+--   204, 216, 228   which repeat: the first, second, third
+--   240   a repeat of one byte, 16 for each state and position
+--   432   the distance slots, 64 for each of 4 lengths
+--   688   the low bits of the distances of slots 4 to 13, 115
+--   803   the 4 lowest bits of the longer distances, 16
+--   819   the lengths of matches, 514: two choices, then 16 trees of 3 bits, 16 more, and one of 8 bits
+abbrev pub size : ℕ → ℕ → ℕ
+size lc lp = 1847 + 768 * 2 ^ (lc + lp)
+
+-- The state of a new stream, or after a reset: every probability one half, state 0, distances 0.
+abbrev pub fresh : ℕ → ℕ → ℕ → Lz
+fresh lc lp pb = record {
+  probs = replicate (size lc lp) 1024; state = 0; r0 = 0; r1 = 0; r2 = 0; r3 = 0; lc = lc; lp = lp; pb = pb }
+
+-- The state after a literal, a match, a repeated match and a repeat of one byte.
+abbrev pub after_lit : ℕ → ℕ
+after_lit st = cond (ltb st 4) 0 (cond (ltb st 10) (st - 3) (st - 6))
+
+abbrev pub after_match : ℕ → ℕ
+after_match st = cond (ltb st 7) 7 10
+
+abbrev pub after_rep : ℕ → ℕ
+after_rep st = cond (ltb st 7) 8 11
+
+abbrev pub after_short : ℕ → ℕ
+after_short st = cond (ltb st 7) 9 11
+
+-- The place of the literal coder: the low `lp` bits of the place, then the high `lc` bits of the byte before.
+abbrev pub lit_base : ℕ → ℕ → ℕ → ℕ → ℕ
+lit_base lc lp pos prev = 1847 + 768 * (pos % 2 ^ lp * 2 ^ lc + prev / 2 ^ (8 - lc))
+
+-- A literal from the coder at `base`: a plain tree of 8 bits after a literal (state below 7), and after a match one
+-- matched against the byte `mb` at the first repeat distance.
+abbrev pub literal : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+literal inp s ps base st mb =
+    cond (ltb st 7)
+      (tree inp s ps base 8)
+      (let o : ℕ × Coder × List ℕ = mlit inp s ps base mb 8 1 in (o.0 - 256, o.1, o.2))
+
+-- A length less 2, from the coder at `base`, at position state `pst` (LZMA specification, "The match length
+-- decoder"): 0 to 7, 8 to 15 or 16 to 271.
+abbrev pub len_of : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+len_of inp s ps base pst =
+    let c : ℕ × Coder × List ℕ = bit_at inp s ps base in
+    cond (eqb c.0 0)
+      (tree inp c.1 c.2 (base + 2 + 8 * pst) 3)
+      (let c2 : ℕ × Coder × List ℕ = bit_at inp c.1 c.2 (base + 1) in
+       cond (eqb c2.0 0)
+         (let t : ℕ × Coder × List ℕ = tree inp c2.1 c2.2 (base + 130 + 8 * pst) 3 in (8 + t.0, t.1, t.2))
+         (let t : ℕ × Coder × List ℕ = tree inp c2.1 c2.2 (base + 258) 8 in (16 + t.0, t.1, t.2)))
+
+-- The first bits of a distance: its slot of 6 bits from one of four trees, by the length `l` less 2.
+abbrev pub slot_of : List ℕ → Coder → List ℕ → ℕ → ℕ × Coder × List ℕ
+slot_of inp s ps l = tree inp s ps (432 + 64 * cond (ltb l 3) l 3) 6
+
+-- A distance less 1 after a length `l` less 2 (LZMA specification, "The distance decoder"): a slot, then the low
+-- bits of the distance, from a reverse tree, or as direct bits and 4 more from a reverse tree.
+abbrev pub distance : List ℕ → Coder → List ℕ → ℕ → ℕ × Coder × List ℕ
+distance inp s ps l =
+    let t : ℕ × Coder × List ℕ = slot_of inp s ps l in
+    cond (ltb t.0 4) t
+      (cond (ltb t.0 14)
+        (let r : ℕ × Coder × List ℕ = rtree inp t.1 t.2 (688 + (2 + t.0 % 2) * 2 ^ (t.0 / 2 - 1) - t.0) (t.0 / 2 - 1) in
+         ((2 + t.0 % 2) * 2 ^ (t.0 / 2 - 1) + r.0, r.1, r.2))
+        (let d : ℕ × Coder = direct inp t.1 (t.0 / 2 - 5) in
+         let r : ℕ × Coder × List ℕ = rtree inp d.1 t.2 803 4 in
+         ((2 + t.0 % 2) * 2 ^ (t.0 / 2 - 1) + 16 * d.0 + r.0, r.1, r.2)))
+
+-- The bits before a symbol, which say what it is (LZMA specification, "The decoding of one symbol"): 0 a literal,
+-- 1 a match with a new distance, 2 a repeat of one byte, 3 to 6 a match at the first to fourth repeat distance.
+abbrev pub kind_of : List ℕ → Coder → List ℕ → ℕ → ℕ → ℕ × Coder × List ℕ
+kind_of inp s ps st pst =
+    let a : ℕ × Coder × List ℕ = bit_at inp s ps (16 * st + pst) in
+    cond (eqb a.0 0) (0, a.1, a.2)
+      (let b : ℕ × Coder × List ℕ = bit_at inp a.1 a.2 (192 + st) in
+       cond (eqb b.0 0) (1, b.1, b.2)
+         (let g0 : ℕ × Coder × List ℕ = bit_at inp b.1 b.2 (204 + st) in
+          cond (eqb g0.0 0)
+            (let g : ℕ × Coder × List ℕ = bit_at inp g0.1 g0.2 (240 + 16 * st + pst) in
+             cond (eqb g.0 0) (2, g.1, g.2) (3, g.1, g.2))
+            (let g1 : ℕ × Coder × List ℕ = bit_at inp g0.1 g0.2 (216 + st) in
+             cond (eqb g1.0 0) (4, g1.1, g1.2)
+               (let g2 : ℕ × Coder × List ℕ = bit_at inp g1.1 g1.2 (228 + st) in
+                cond (eqb g2.0 0) (5, g2.1, g2.2) (6, g2.1, g2.2)))))
+
+-- The repeat distances after a match at the repeat distance of kind `k`: that one moves to the front.
+abbrev pub Reps : Type 0
+Reps = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub reps : ℕ → Reps → Reps
+reps k r = cond (eqb k 4) (r.1, r.0, r.2, r.3) (cond (eqb k 5) (r.2, r.0, r.1, r.3) (cond (eqb k 6) (r.3, r.0, r.1, r.2) r))
+
+-- A symbol is a kind and a value: a literal (0) and its byte, a match (1) and its length, the distance being the new
+-- first repeat distance plus 1, or the end marker (2).
+abbrev pub Sym : Type 0
+Sym = ℕ × ℕ × Coder × Lz
+
+-- The four ends of a symbol, after the bits that say what it is, which left the coder `s` and the probabilities `ps`.
+abbrev pub sym_lit : List ℕ → Lz → ℕ → ℕ → ℕ → Coder → List ℕ → Sym
+sym_lit inp z pos prev mb s ps =
+    let c : ℕ × Coder × List ℕ = literal inp s ps (lit_base z.lc z.lp pos prev) z.state mb in
+    (0, c.0, c.1, record z { probs = c.2; state = after_lit z.state })
+
+abbrev pub sym_new : List ℕ → Lz → ℕ → Coder → List ℕ → Sym
+sym_new inp z pst s ps =
+    let l : ℕ × Coder × List ℕ = len_of inp s ps 819 pst in
+    let d : ℕ × Coder × List ℕ = distance inp l.1 l.2 l.0 in
+    (cond (eqb d.0 4294967295) 2 1, l.0 + 2, d.1,
+     record z { probs = d.2; state = after_match z.state; r0 = d.0; r1 = z.r0; r2 = z.r1; r3 = z.r2 })
+
+abbrev pub sym_short : Lz → Coder → List ℕ → Sym
+sym_short z s ps = (1, 1, s, record z { probs = ps; state = after_short z.state })
+
+abbrev pub sym_rep : List ℕ → Lz → ℕ → ℕ → Coder → List ℕ → Sym
+sym_rep inp z pst k s ps =
+    let r : Reps = reps k (z.r0, z.r1, z.r2, z.r3) in
+    let l : ℕ × Coder × List ℕ = len_of inp s ps 1333 pst in
+    (1, l.0 + 2, l.1, record z { probs = l.2; state = after_rep z.state; r0 = r.0; r1 = r.1; r2 = r.2; r3 = r.3 })
+
+-- A symbol whose first bits gave `k`.
+abbrev pub symbol_k : List ℕ → Lz → ℕ → ℕ → ℕ → ℕ × Coder × List ℕ → Sym
+symbol_k inp z pos prev mb k =
+    cond (eqb k.0 0) (sym_lit inp z pos prev mb k.1 k.2)
+      (cond (eqb k.0 1) (sym_new inp z (pos % 2 ^ z.pb) k.1 k.2)
+        (cond (eqb k.0 2) (sym_short z k.1 k.2) (sym_rep inp z (pos % 2 ^ z.pb) k.0 k.1 k.2)))
+
+-- One symbol at place `pos`, after the byte `prev`, where `mb` is the byte at the first repeat distance.
+abbrev pub symbol : List ℕ → Coder → Lz → ℕ → ℕ → ℕ → Sym
+symbol inp s z pos prev mb = symbol_k inp z pos prev mb (kind_of inp s z.probs z.state (pos % 2 ^ z.pb))
+
+-- ---- Decoding symbols until enough bytes are out
+
+-- How a run of symbols ends: with the bytes wanted, at the end marker, at a match that reaches before the window or
+-- past the dictionary, at a match longer than the bytes still wanted, or when the coder has read past the input.
+pub data Run : Type 0 where
+  ok : Coder → Lz → List ℕ → Run
+  marked : Coder → Lz → List ℕ → Run
+  far : Run
+  long : Run
+  cut : Run
+
+-- The byte before the next one, or 0 at the start of the window `ws`.
+abbrev pub prev_of : List ℕ → ℕ → ℕ
+prev_of h ws = cond (ltb ws (length h)) (get_or h (length h - 1) 0) 0
+
+-- The byte at distance `r` plus 1, or 0 when there is none.
+abbrev pub mb_of : List ℕ → ℕ → ℕ
+mb_of h r = cond (ltb r (length h)) (get_or h (length h - r - 1) 0) 0
+
+-- At most `fuel` symbols, until `want` more bytes are out after `h`; the window starts at place `ws`, and a distance
+-- may be at most `dict`.
+abbrev pub run : List ℕ → ℕ → ℕ → ℕ → ℕ → Coder → Lz → List ℕ → Run
+run inp ws dict zero want s z h = ok s z h
+run inp ws dict (suc f) want s z h =
+    cond (eqb want 0) (ok s z h)
+      (cond s.3 cut
+        (let y : Sym = symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) in
+         cond (eqb y.0 0) (run inp ws dict f (want - 1) y.2 y.3 (h ++ [ y.1 ]))
+           (cond (eqb y.0 1)
+             (cond (ltb y.3.r0 (length h - ws) && ltb y.3.r0 dict)
+               (cond (leb y.1 want) (run inp ws dict f (want - y.1) y.2 y.3 (grow h (y.3.r0 + 1) y.1)) long)
+               far)
+             (marked y.2 y.3 h))))
+
+-- What the code gives back for a run: 0 to 4 for the five ends, with the decoder and the bytes out.
+abbrev pub ran : Run → ℕ → Coder → Lz → List ℕ → Type 0
+ran (ok s z h) st s' z' h' = (st ≡ 0) × (s' ≡ s) × (z' ≡ z) × (h' ≡ h)
+ran (marked s z h) st s' z' h' = (st ≡ 1) × (s' ≡ s) × (z' ≡ z) × (h' ≡ h)
+ran far st s' z' h' = st ≡ 2
+ran long st s' z' h' = st ≡ 3
+ran cut st s' z' h' = st ≡ 4
+
+-- ---- A whole LZMA stream (LZMA specification, "The LZMA decoding", and LzmaSpec.cpp's DecodeLzma)
+
+-- `n` bytes at place `i`, the first one lowest.
+abbrev pub le_n : List ℕ → ℕ → ℕ → ℕ
+le_n inp i zero = 0
+le_n inp i (suc n) = at inp i + 256 * le_n inp (i + 1) n
+
+-- The four bytes after the first, the first one highest.
+abbrev pub be32 : List ℕ → ℕ
+be32 inp = ((at inp 1 * 256 + at inp 2) * 256 + at inp 3) * 256 + at inp 4
+
+-- The start of a range decoder: five bytes, a zero and then the code, which may not be 2 ^ 32 - 1.
+abbrev pub rc_init : List ℕ → Result Coder Error
+rc_init inp =
+    cond (ltb (length inp) 5) (Err Eof)
+      (cond (eqb (at inp 0) 0)
+        (cond (eqb (be32 inp) 4294967295) (Err Data) (Ok (4294967295, be32 inp, 5, false)))
+        (Err Data))
+
+-- The end of a stream after a run of symbols. Of a stream of known size, which `known` says, the run stopped at that
+-- size: there the stream ends if the code is 0, and else with an end marker. Of a stream of unknown size, the run
+-- stopped at the end marker, or with the output full, where only an end marker may come. At the end the code must be
+-- 0. A stream that has read past its input is cut short, and one longer than the output does not fit.
+abbrev pub fin : List ℕ → ℕ → Bool → Run → Result (List ℕ × ℕ) Error
+fin inp ws known (ok s z h) =
+    cond s.3 (Err Eof)
+      (cond (known && eqb s.1 0) (Ok (h, s.2))
+        (let y : Sym = symbol inp s z (length h - ws) (prev_of h ws) (mb_of h z.r0) in
+         cond (eqb y.0 2)
+           (cond y.2.3 (Err Eof) (cond (eqb y.2.1 0) (Ok (h, y.2.2)) (Err Data)))
+           (cond known (Err Data) (Err Limit))))
+fin inp ws known (marked s z h) =
+    cond s.3 (Err Eof) (cond (eqb s.1 0) (cond known (Err Data) (Ok (h, s.2))) (Err Data))
+fin inp ws known far = Err Data
+fin inp ws known long = cond known (Err Data) (Err Limit)
+fin inp ws known cut = Err Eof
+
+abbrev pub raw_from : List ℕ → ℕ → Bool → ℕ → Lz → Result Coder Error → Result (List ℕ × ℕ) Error
+raw_from inp dict known want z (Err e) = Err e
+raw_from inp dict known want z (Ok s) = fin inp 0 known (run inp 0 dict want want s z [])
+
+-- A raw LZMA stream, all of `inp`, into at most `room` bytes: the bytes out, and how much of the input it took. A
+-- dictionary is at least 4 KiB.
+abbrev pub raw : List ℕ → ℕ → ℕ → ℕ → ℕ → Bool → ℕ → ℕ → Result (List ℕ × ℕ) Error
+raw inp lc lp pb dict known size room =
+    cond (known && ltb room size) (Err Limit)
+      (raw_from inp (cond (ltb dict 4096) 4096 dict) known (cond known size room) (fresh lc lp pb) (rc_init inp))
+
+-- What the code gives back for a result of the definition: the length of the bytes out in `o`, and the same input.
+abbrev pub got : Result (List ℕ × ℕ) Error → Result (ℕ × ℕ) Error → List ℕ → Type 0
+got (Ok v) (Ok w) o = (take w.0 o ≡ v.0) × (w.1 ≡ v.1)
+got (Ok v) (Err e) o = ⊥
+got (Err e) (Ok w) o = ⊥
+got (Err e) (Err e') o = e' ≡ e
+
+abbrev pub bytes_of : Result (List ℕ × ℕ) Error → Result (List ℕ) Error
+bytes_of (Ok v) = Ok v.0
+bytes_of (Err e) = Err e
+
+-- A .lzma file (LZMA specification, "The .lzma file format"): the properties byte, the dictionary size in 4 bytes,
+-- the uncompressed size in 8, where all ones means unknown, then the stream. At most `limit` bytes come out.
+abbrev pub lzma_file : List ℕ → ℕ → Result (List ℕ) Error
+lzma_file inp limit =
+    cond (ltb (length inp) 13) (Err Eof)
+      (cond (ltb 224 (at inp 0)) (Err Data)
+        (let p : ℕ = at inp 0 in
+         let size : ℕ = le_n inp 5 8 in
+         let known : Bool = not (eqb size 18446744073709551615) in
+         bytes_of (raw (drop 13 inp) (p % 9) (p / 9 % 5) (p / 45) (le_n inp 1 4) known size
+           (cond (known && ltb size limit) size limit))))
+
+-- ---- LZMA2 (the .xz file format, section 5.3.1, and liblzma's lzma2_decoder.c)
+
+-- Two bytes at place `i`, the first one highest.
+abbrev pub be16 : List ℕ → ℕ → ℕ
+be16 inp i = at inp i * 256 + at inp (i + 1)
+
+-- The header of a chunk: its kind (0 the end, 1 bytes as they are, 2 an LZMA chunk), whether it resets the
+-- dictionary, what it resets of the LZMA decoder (0 nothing, 1 the state, 2 the state and the properties), the
+-- properties byte, the size out, the size in of an LZMA chunk, and the place of its data.
+pub record Hdr : Type 0 where
+  pub kind : ℕ
+  pub reset : Bool
+  pub state : ℕ
+  pub props : ℕ
+  pub u : ℕ
+  pub c : ℕ
+  pub start : ℕ
+
+-- The header of the chunk at place `at`. `nr` says the dictionary has to be reset, as before the first chunk, and
+-- `np` that new properties are needed, as after a reset of the dictionary. The control byte is 0 at the end, 1 for
+-- bytes as they are with a reset of the dictionary, 2 for bytes as they are, and 128 or more for an LZMA chunk, whose
+-- bits 5 and 6 say what it resets (224 or more also the dictionary) and whose low 5 bits are the top of its size
+-- out less 1. The properties byte gives lc, lp and pb as in a .lzma file, with lc + lp at most 4.
+abbrev pub hdr_of : List ℕ → ℕ → Bool → Bool → Result Hdr Error
+hdr_of inp p nr np =
+    cond (ltb p (length inp))
+      (let c : ℕ = at inp p in
+       let reset : Bool = eqb c 1 || leb 224 c in
+       cond (eqb c 0) (Ok (record { kind = 0; reset = false; state = 0; props = 0; u = 0; c = 0; start = p + 1 }))
+         (cond (nr && not reset) (Err Data)
+           (cond (ltb c 128)
+             (cond (ltb 2 c) (Err Data)
+               (cond (ltb (length inp) (p + 3)) (Err Eof)
+                 (cond (ltb (length inp) (p + 3 + (be16 inp (p + 1) + 1))) (Err Eof)
+                   (Ok (record { kind = 1; reset = reset; state = 0; props = 0; u = be16 inp (p + 1) + 1; c = 0;
+                                 start = p + 3 })))))
+             (cond ((np || reset) && ltb c 192) (Err Data)
+               (cond (ltb (length inp) (p + cond (leb 192 c) 6 5)) (Err Eof)
+                 (cond (leb 192 c && (ltb 224 (at inp (p + 5)) || ltb 4 (at inp (p + 5) % 9 + at inp (p + 5) / 9 % 5)))
+                   (Err Data)
+                   (cond (ltb (length inp) (p + cond (leb 192 c) 6 5 + (be16 inp (p + 3) + 1))) (Err Eof)
+                     (Ok (record { kind = 2; reset = reset; state = cond (leb 192 c) 2 (cond (leb 160 c) 1 0);
+                                   props = cond (leb 192 c) (at inp (p + 5)) 0;
+                                   u = c % 32 * 65536 + be16 inp (p + 1) + 1; c = be16 inp (p + 3) + 1;
+                                   start = p + cond (leb 192 c) 6 5 })))))))))
+      (Err Eof)
+
+-- The LZMA decoder for a chunk: new, with new properties or with the old ones, or as it was.
+abbrev pub renew : Lz → Hdr → Lz
+renew z k =
+    cond (eqb k.state 2) (fresh (k.props % 9) (k.props / 9 % 5) (k.props / 45))
+      (cond (eqb k.state 1) (fresh z.lc z.lp z.pb) z)
+
+-- After a run over an LZMA chunk of `n` bytes: it must have given all its bytes and used all of its input, and the
+-- code must be 0. Every fault inside a chunk is one of its data.
+abbrev pub chunk_end : Run → ℕ → Result (Lz × List ℕ) Error
+chunk_end (ok s z h) n = cond (s.3 || not (eqb s.1 0) || not (eqb s.2 n)) (Err Data) (Ok (z, h))
+chunk_end (marked s z h) n = Err Data
+chunk_end far n = Err Data
+chunk_end long n = Err Data
+chunk_end cut n = Err Data
+
+abbrev pub chunk_from : List ℕ → ℕ → ℕ → Lz → List ℕ → ℕ → Result Coder Error → Result (Lz × List ℕ) Error
+chunk_from sub ws dict z h u (Err e) = Err Data
+chunk_from sub ws dict z h u (Ok s) = chunk_end (run sub ws dict u u s z h) (length sub)
+
+-- An LZMA chunk, all of `sub`, that gives `u` bytes after `h`.
+abbrev pub lchunk : List ℕ → ℕ → ℕ → Lz → List ℕ → ℕ → Result (Lz × List ℕ) Error
+lchunk sub ws dict z h u = chunk_from sub ws dict z h u (rc_init sub)
+
+-- What one chunk that is not the end gives, after the decoder `z` and the output `h`, the window starting at `ws`.
+abbrev pub one : List ℕ → ℕ → Hdr → ℕ → Lz → List ℕ → Result (Lz × List ℕ) Error
+one inp dict k ws z h =
+    cond (eqb k.kind 1) (Ok (z, h ++ take k.u (drop k.start inp)))
+      (lchunk (take k.c (drop k.start inp)) ws dict (renew z k) h k.u)
+
+-- The place after a chunk.
+abbrev pub next_at : Hdr → ℕ
+next_at k = k.start + cond (eqb k.kind 1) k.u k.c
+
+-- Whether new properties are needed after a chunk: only after bytes as they are, when they were needed before or
+-- the chunk reset the dictionary.
+abbrev pub next_np : Hdr → Bool → Bool
+next_np k np = eqb k.kind 1 && (np || k.reset)
+
+-- The chunks from place `at`, with the window from place `ws` of the output `h`, into at most `lim` bytes: the bytes
+-- out and the place after the end. `f` bounds the number of chunks.
+abbrev pub lz2 : List ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → Lz → List ℕ → ℕ → Result (List ℕ × ℕ) Error
+lz2 inp dict zero at ws nr np z h lim = Err Eof
+lz2 inp dict (suc f) at ws nr np z h lim =
+    elim (hdr_of inp at nr np) [
+    | Err e ↦ Err e
+    | Ok k ↦
+        cond (eqb k.kind 0) (Ok (h, at + 1))
+          (cond (ltb lim (length h + k.u)) (Err Limit)
+            (elim (one inp dict k (cond k.reset (length h) ws) z h) [
+             | Err e2 ↦ Err e2
+             | Ok p ↦ lz2 inp dict f (next_at k) (cond k.reset (length h) ws) false (next_np k np) p.0 p.1 lim
+             ]))
+    ]
+
+-- A raw LZMA2 stream with dictionary size `dict` (at least 4 KiB), into at most `lim` bytes.
+abbrev pub lzma2 : List ℕ → ℕ → ℕ → Result (List ℕ × ℕ) Error
+lzma2 inp dict lim = lz2 inp (cond (ltb dict 4096) 4096 dict) (length inp + 1) 0 0 true true (fresh 0 0 0) [] lim
+
+-- What the code gives back for a chunk: the place after its bytes, with the decoder after it.
+abbrev pub chunk_got : Result (Lz × List ℕ) Error → Result ℕ Error → Lz → List ℕ → Type 0
+chunk_got (Ok p) (Ok n) z o = (z ≡ p.0) × (take n o ≡ p.1) × (n ≤ length o)
+chunk_got (Ok p) (Err e) z o = ⊥
+chunk_got (Err e) (Ok n) z o = ⊥
+chunk_got (Err e) (Err e') z o = e' ≡ e
+
+-- ---- The .xz format (The .xz File Format, version 1.2.1)
+
+-- CRC-32 and CRC-64 as section 3.4 names them, with the parameters of the "Catalogue of parametrised CRC algorithms"
+-- (CRC-32/ISO-HDLC and CRC-64/XZ).
+abbrev pub crc32 : List ℕ → ℕ
+crc32 b = crc_of (record { width = 32; poly = 0x4c11db7; init = 0xffffffff; refin = true; refout = true;
+                           xorout = 0xffffffff; check = 0xcbf43926; residue = 0xdebb20e3 }) b
+
+abbrev pub crc64 : List ℕ → ℕ
+crc64 b = crc_of (record { width = 64; poly = 0x42f0e1eba9ea3693; init = 0xffffffffffffffff; refin = true;
+                           refout = true; xorout = 0xffffffffffffffff; check = 0x995dc9bbdf1939fa;
+                           residue = 0x49958c9abd7d353f }) b
+
+-- The bytes from place `a` up to `b`, as the code takes them.
+abbrev pub piece : List ℕ → ℕ → ℕ → List ℕ
+piece inp a b = drop a (take b inp)
+
+-- Whether the bytes from `a` up to `b` are all 0.
+abbrev pub zeros : List ℕ → ℕ → ℕ → Bool
+zeros inp a b = list_eq eqb (piece inp a b) (replicate (b - a) 0)
+
+-- A variable-length integer (section 1.2): 7 bits a byte, lowest first, the top bit set on all bytes but the last,
+-- at most 9 bytes, and no 0 byte at the end but alone. It gives the number and the place after it.
+abbrev pub vi_go : List ℕ → ℕ → ℕ → ℕ → ℕ → Result (ℕ × ℕ) Error
+vi_go inp i n acc zero = Err Data
+vi_go inp i n acc (suc f) =
+    cond (ltb i (length inp))
+      (cond (ltb (at inp i) 128)
+        (cond (eqb (at inp i) 0 && ltb 0 n) (Err Data) (Ok (acc + at inp i * 2 ^ (7 * n), i + 1)))
+        (vi_go inp (i + 1) (n + 1) (acc + (at inp i - 128) * 2 ^ (7 * n)) f))
+      (Err Eof)
+
+abbrev pub varint : List ℕ → ℕ → Result (ℕ × ℕ) Error
+varint inp i = vi_go inp i 0 0 9
+
+-- A varint if `there`, else 0 in no bytes.
+abbrev pub opt_vi : List ℕ → ℕ → Bool → Result (ℕ × ℕ) Error
+opt_vi inp i there = cond there (varint inp i) (Ok (0, i))
+
+-- The check types this decoder knows (section 3.4): none, CRC-32, CRC-64 and SHA-256, and their sizes.
+abbrev pub check_known : ℕ → Bool
+check_known t = eqb t 0 || eqb t 1 || eqb t 4 || eqb t 10
+
+abbrev pub check_size : ℕ → ℕ
+check_size t = cond (eqb t 1) 4 (cond (eqb t 4) 8 (cond (eqb t 10) 32 0))
+
+-- Whether the check of `data` stored at place `i` holds. CRCs are stored lowest byte first.
+abbrev pub check_ok : ℕ → List ℕ → List ℕ → ℕ → Bool
+check_ok t bytes inp i =
+    cond (eqb t 1) (eqb (le_n inp i 4) (crc32 bytes))
+      (cond (eqb t 4) (eqb (le_n inp i 8) (crc64 bytes))
+        (cond (eqb t 10) (list_eq eqb (piece inp i (i + 32)) (sha256_of bytes)) true))
+
+-- The Stream Header at place `i` (section 2.1.1): the magic bytes FD 37 7A 58 5A 00, two bytes of Stream Flags whose
+-- first is 0 and whose second holds the check type in its low 4 bits, and the CRC-32 of the flags. It gives the check
+-- type.
+abbrev pub magic : List ℕ → ℕ → Bool
+magic inp i =
+    eqb (at inp i) 253 && eqb (at inp (i + 1)) 55 && eqb (at inp (i + 2)) 122 && eqb (at inp (i + 3)) 88
+    && eqb (at inp (i + 4)) 90 && eqb (at inp (i + 5)) 0
+
+abbrev pub sheader : List ℕ → ℕ → Result ℕ Error
+sheader inp i =
+    cond (ltb (length inp) (i + 12)) (Err Eof)
+      (cond (not (magic inp i)) (Err Data)
+        (cond (not (eqb (crc32 (piece inp (i + 6) (i + 8))) (le_n inp (i + 8) 4))) (Err Check)
+          (cond (not (eqb (at inp (i + 6)) 0) || ltb 15 (at inp (i + 7))) (Err Unsupported)
+            (cond (not (check_known (at inp (i + 7)))) (Err Unsupported) (Ok (at inp (i + 7)))))))
+
+-- The Stream Footer at place `j` (section 2.1.2): the CRC-32 of the next 6 bytes, the Backward Size, which is the
+-- size of the Index in 4-byte units less 1, the Stream Flags again, and the magic bytes 59 5A. It gives the place
+-- after it.
+abbrev pub footer : List ℕ → ℕ → ℕ → ℕ → Result ℕ Error
+footer inp j t isz =
+    cond (ltb (length inp) (j + 12)) (Err Eof)
+      (cond (not (eqb (at inp (j + 10)) 89 && eqb (at inp (j + 11)) 90)) (Err Data)
+        (cond (not (eqb (crc32 (piece inp (j + 4) (j + 10))) (le_n inp j 4))) (Err Check)
+          (cond (not (eqb (at inp (j + 8)) 0 && eqb (at inp (j + 9)) t)) (Err Data)
+            (cond (not (eqb ((le_n inp (j + 4) 4 + 1) * 4) isz)) (Err Data) (Ok (j + 12))))))
+
+-- What a Block Header says (section 3.1): its size, the Compressed and Uncompressed Size if present, and the
+-- dictionary size of its LZMA2 filter.
+pub record Blk : Type 0 where
+  pub hsize : ℕ
+  pub has_c : Bool
+  pub csz : ℕ
+  pub has_u : Bool
+  pub usz : ℕ
+  pub dict : ℕ
+
+-- The dictionary size of the LZMA2 Filter Properties byte (section 5.3.1), for a byte of at most 40.
+abbrev pub dict_of : ℕ → ℕ
+dict_of b = cond (eqb b 40) 4294967295 ((2 + b % 2) * 2 ^ (b / 2 + 11))
+
+-- The Block Header at place `i` (section 3.1): its size in 4-byte units less 1, the Block Flags, the optional sizes,
+-- the Filter Flags, zeros, and the CRC-32 of all of it before. Only a single LZMA2 filter (ID 0x21, one byte of
+-- properties) is supported here.
+abbrev pub bheader : List ℕ → ℕ → Result Blk Error
+bheader inp i =
+    let hs : ℕ = (at inp i + 1) * 4 in
+    cond (ltb (length inp) (i + hs)) (Err Eof)
+      (let hend : ℕ = i + hs - 4 in
+       cond (not (eqb (crc32 (piece inp i hend)) (le_n inp hend 4))) (Err Check)
+         (let fl : ℕ = at inp (i + 1) in
+          cond (not (eqb (fl / 4 % 16) 0)) (Err Unsupported)
+            (let hb : List ℕ = take hend inp in
+             let has_c : Bool = eqb (fl / 64 % 2) 1 in
+             let has_u : Bool = eqb (fl / 128) 1 in
+             elim (opt_vi hb (i + 2) has_c) [
+             | Err e ↦ Err Data
+             | Ok c ↦
+                 cond (has_c && eqb c.0 0) (Err Data)
+                   (elim (opt_vi hb c.1 has_u) [
+                    | Err e2 ↦ Err Data
+                    | Ok u ↦
+                        cond (not (eqb (fl % 4) 0)) (Err Unsupported)
+                          (elim (varint hb u.1) [
+                           | Err e3 ↦ Err Data
+                           | Ok id ↦
+                               cond (not (eqb id.0 33)) (Err Unsupported)
+                                 (elim (varint hb id.1) [
+                                  | Err e4 ↦ Err Data
+                                  | Ok ps ↦
+                                      cond (not (eqb ps.0 1)) (Err Unsupported)
+                                        (cond (ltb hend (ps.1 + 1)) (Err Data)
+                                          (cond (ltb 40 (at inp ps.1)) (Err Unsupported)
+                                            (cond (not (zeros inp (ps.1 + 1) hend)) (Err Unsupported)
+                                              (Ok (record { hsize = hs; has_c = has_c; csz = c.0; has_u = has_u;
+                                                            usz = u.0; dict = dict_of (at inp ps.1) })))))
+                                  ])
+                           ])
+                    ])
+             ])))
+
+-- One record of an Index (section 4.3) at place `q`: an Unpadded Size and an Uncompressed Size, which must be those
+-- of the Block, `a` and `b`. It gives the place after it.
+abbrev pub idx_one : List ℕ → ℕ → ℕ → ℕ → Result ℕ Error
+idx_one inp q a b =
+    elim (varint inp q) [
+    | Err e ↦ Err e
+    | Ok x ↦
+        cond (not (eqb x.0 a)) (Err Data)
+          (elim (varint inp x.1) [
+           | Err e2 ↦ Err e2
+           | Ok y ↦ cond (not (eqb y.0 b)) (Err Data) (Ok y.1)
+           ])
+    ]
+
+-- The records of an Index from place `q`, against the Unpadded and Uncompressed Sizes of the Blocks.
+abbrev pub idx_go : List ℕ → ℕ → List ℕ → List ℕ → Result ℕ Error
+idx_go inp q [] bs = Ok q
+idx_go inp q (a ∷ ra) [] = Ok q
+idx_go inp q (a ∷ ra) (b ∷ rb) =
+    elim (idx_one inp q a b) [
+    | Err e ↦ Err e
+    | Ok q2 ↦ idx_go inp q2 ra rb
+    ]
+
+-- After the records of an Index that started at `p`: zeros up to a multiple of 4 bytes, and the CRC-32 of all of it.
+abbrev pub idx_end : List ℕ → ℕ → Result ℕ Error → Result ℕ Error
+idx_end inp p (Err e) = Err e
+idx_end inp p (Ok q) =
+    let pad : ℕ = (4 - (q - p) % 4) % 4 in
+    cond (ltb (length inp) (q + pad + 4)) (Err Eof)
+      (cond (not (zeros inp q (q + pad))) (Err Data)
+        (cond (not (eqb (crc32 (piece inp p (q + pad))) (le_n inp (q + pad) 4))) (Err Check) (Ok (q + pad + 4))))
+
+-- The Index at place `p`, whose first byte is 0 (section 4): the number of records, the records, zeros up to a
+-- multiple of 4 bytes, and the CRC-32 of all of it before. It gives the place after it.
+abbrev pub index : List ℕ → ℕ → List ℕ → List ℕ → Result ℕ Error
+index inp p ups uns =
+    elim (varint inp (p + 1)) [
+    | Err e ↦ Err e
+    | Ok c ↦ cond (not (eqb c.0 (length ups))) (Err Data) (idx_end inp p (idx_go inp c.1 ups uns))
+    ]

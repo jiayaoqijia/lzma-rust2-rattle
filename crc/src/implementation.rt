@@ -1,0 +1,270 @@
+// Copyright 2026 The crc-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The ways to divide: a bit at a time, or with tables for one byte or for 16 bytes at a time.
+
+use crate::width::{lead, rest, Width};
+use crate::Algorithm;
+
+/// A way to compute a CRC.
+///
+/// The Rust crate's trait has no parameter and no methods, and nobody else can add an implementation there.
+/// Here each one proves that its `update` divides.
+pub trait Implementation<W: Width>: Drop {
+    /// What it computes from an algorithm once.
+    type Data: Copy;
+
+    /// Whether that is right for an algorithm.
+    ghost Right: { specs.Parameters → Self-Data → Type 0 };
+
+    /// The word that holds the register after these bytes.
+    fn update(lanes: &Self::Data, algorithm: &Algorithm<W>, word: W, bytes: &[u8]) -> W
+        requires fits { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+        requires right { Right (specs.numbers W-Width.value algorithm.now) lanes.now }
+        requires small { W-Width.value word < 2 ^ W-Width.bits }
+        ensures {
+            W-Width.value result ≡ specs.internal.updated W-Width.bits (specs.numbers W-Width.value algorithm.now)
+              (W-Width.value word) bytes.now
+        };
+}
+
+/// Tables of 256 words, one for each of `L` bytes that are read at a time. `L` is 1 or 16, or 0 for no table.
+#[derive(Clone, Copy)]
+pub struct Table<const L: usize> {}
+
+/// No table: a bit at a time.
+pub type NoTable = Table<0>;
+
+impl<W: Width> Implementation<W> for Table<0> {
+    type Data = [[W; 256]; 0];
+
+    ghost Right = { λ _ _. ⊤ };
+
+    fn update(lanes: &[[W; 256]; 0], algorithm: &Algorithm<W>, word: W, bytes: &[u8]) -> W {
+        let poly = poly(algorithm);
+        let refin = algorithm.refin;
+        let mut word = word;
+        for &byte in bytes {
+            word = entry(poly, refin, byte ^ lead(word, refin, 0)).xor(rest(word, refin));
+        }
+        word
+    }
+}
+
+impl<W: Width> Implementation<W> for Table<1> {
+    type Data = [[W; 256]; 1];
+
+    ghost Right = { specs.internal.AreLanes W-Width.value W-Width.bits };
+
+    fn update(lanes: &[[W; 256]; 1], algorithm: &Algorithm<W>, word: W, bytes: &[u8]) -> W {
+        if algorithm.refin {
+            bytewise(&lanes[0], algorithm, true, word, bytes)
+        } else {
+            bytewise(&lanes[0], algorithm, false, word, bytes)
+        }
+    }
+}
+
+impl<W: Width> Implementation<W> for Table<16> {
+    type Data = [[W; 256]; 16];
+
+    ghost Right = { specs.internal.AreLanes W-Width.value W-Width.bits };
+
+    fn update(lanes: &[[W; 256]; 16], algorithm: &Algorithm<W>, word: W, bytes: &[u8]) -> W {
+        if algorithm.refin {
+            sliced(lanes, algorithm, true, word, bytes)
+        } else {
+            sliced(lanes, algorithm, false, word, bytes)
+        }
+    }
+}
+
+/// The generator, as `shifted` below takes it.
+#[inline]
+fn poly<W: Width>(algorithm: &Algorithm<W>) -> W
+    requires { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    ensures {
+        W-Width.value result ≡ specs.internal.turned algorithm.now.refin W-Width.bits
+            (specs.internal.reflected (specs.numbers W-Width.value algorithm.now))
+    }
+{
+    crate::width::start(algorithm, algorithm.poly)
+}
+
+/// The word after a bit of 0.
+#[inline(always)]
+fn shifted<W: Width>(poly: W, refin: bool, word: W) -> W
+    requires poly { W-Width.value poly < 2 ^ W-Width.bits }
+    requires word { W-Width.value word < 2 ^ W-Width.bits }
+    ensures {
+        W-Width.value result ≡ specs.internal.turned refin W-Width.bits
+            (specs.internal.shifted (specs.internal.turned refin W-Width.bits (W-Width.value poly))
+              (specs.internal.turned refin W-Width.bits (W-Width.value word)))
+    }
+{
+    if refin {
+        word.down(1).xor(poly.only_if(word.low_byte() % 2 == 1))
+    } else {
+        word.up(1).xor(poly.only_if(word.down(W::bits() - 1).low_byte() == 1))
+    }
+}
+
+/// The word of a byte alone, after eight bits of 0.
+#[inline(always)]
+fn entry<W: Width>(poly: W, refin: bool, byte: u8) -> W
+    requires { W-Width.value poly < 2 ^ W-Width.bits }
+    ensures {
+        W-Width.value result ≡ specs.internal.turned refin W-Width.bits
+            (specs.internal.after (specs.internal.turned refin W-Width.bits (W-Width.value poly)) 8
+              (specs.internal.turned refin 8 byte))
+    }
+{
+    let word = if refin { W::of_byte(byte) } else { W::of_byte(byte).up(W::bits() - 8) };
+    let one = shifted(poly, refin, word);
+    let two = shifted(poly, refin, one);
+    let three = shifted(poly, refin, two);
+    let four = shifted(poly, refin, three);
+    let five = shifted(poly, refin, four);
+    let six = shifted(poly, refin, five);
+    let seven = shifted(poly, refin, six);
+    shifted(poly, refin, seven)
+}
+
+/// The lane for the last byte.
+fn first<W: Width>(algorithm: &Algorithm<W>) -> [W; 256]
+    requires { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    ensures { specs.internal.IsLane W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) 0 result }
+{
+    let poly = poly(algorithm);
+    let mut lane = [W::of_byte(0); 256];
+    let mut i = 0;
+    while i < 256 {
+        lane[i] = entry(poly, algorithm.refin, i as u8);
+        i += 1;
+    }
+    lane
+}
+
+/// The lane for the byte before that of `lane`.
+fn next<W: Width>(first: &[W; 256], algorithm: &Algorithm<W>, lane: &[W; 256]) -> [W; 256]
+    requires fits { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    requires first {
+        specs.internal.IsLane W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) 0 first.now
+    }
+    requires lane {
+        (at : ℕ) × specs.internal.IsLane W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) at
+            lane.now
+    }
+    ensures {
+        (at : ℕ) → specs.internal.IsLane W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) at
+            lane.now
+          → specs.internal.IsLane W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) (at + 1)
+              result
+    }
+{
+    let refin = algorithm.refin;
+    let mut next = *lane;
+    let mut i = 0;
+    while i < 256 {
+        let word = lane[i];
+        next[i] = first[lead(word, refin, 0) as usize].xor(rest(word, refin));
+        i += 1;
+    }
+    next
+}
+
+/// The table for a byte at a time.
+pub(crate) fn one_lane<W: Width>(algorithm: &Algorithm<W>) -> [[W; 256]; 1]
+    requires { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    ensures { specs.internal.AreLanes W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) result }
+{
+    [first(algorithm)]
+}
+
+/// The tables for 16 bytes at a time.
+pub(crate) fn sixteen_lanes<W: Width>(algorithm: &Algorithm<W>) -> [[W; 256]; 16]
+    requires { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    ensures { specs.internal.AreLanes W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) result }
+{
+    let first = first(algorithm);
+    let mut lanes = [first; 16];
+    let mut i = 1;
+    while i < 16 {
+        lanes[i] = next(&first, algorithm, &lanes[i - 1]);
+        i += 1;
+    }
+    lanes
+}
+
+/// A byte at a time.
+#[inline(always)]
+fn bytewise<W: Width>(lane: &[W; 256], algorithm: &Algorithm<W>, refin: bool, word: W, bytes: &[u8]) -> W
+    requires fits { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    requires lane {
+        specs.internal.IsLane W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) 0 lane.now
+    }
+    requires refin { refin ≡ algorithm.now.refin }
+    requires small { W-Width.value word < 2 ^ W-Width.bits }
+    ensures {
+        W-Width.value result ≡ specs.internal.updated W-Width.bits (specs.numbers W-Width.value algorithm.now)
+          (W-Width.value word) bytes.now
+    }
+{
+    let mut word = word;
+    for &byte in bytes {
+        word = lane[(byte ^ lead(word, refin, 0)) as usize].xor(rest(word, refin));
+    }
+    word
+}
+
+/// The entry of a byte in a lane.
+#[inline(always)]
+fn at<W: Width>(lanes: &[[W; 256]; 16], algorithm: &Algorithm<W>, lane: usize, byte: u8) -> W
+    requires lanes {
+        specs.internal.AreLanes W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) lanes.now
+    }
+    requires lane { lane < 16 }
+    ensures {
+        W-Width.value result ≡ specs.internal.entry W-Width.bits (specs.numbers W-Width.value algorithm.now) lane byte
+    }
+{
+    lanes[lane][byte as usize]
+}
+
+/// 16 bytes at a time ("slicing by 16").
+#[inline(always)]
+fn sliced<W: Width>(lanes: &[[W; 256]; 16], algorithm: &Algorithm<W>, refin: bool, word: W, bytes: &[u8]) -> W
+    requires fits { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    requires lanes {
+        specs.internal.AreLanes W-Width.value W-Width.bits (specs.numbers W-Width.value algorithm.now) lanes.now
+    }
+    requires refin { refin ≡ algorithm.now.refin }
+    requires small { W-Width.value word < 2 ^ W-Width.bits }
+    ensures {
+        W-Width.value result ≡ specs.internal.updated W-Width.bits (specs.numbers W-Width.value algorithm.now)
+          (W-Width.value word) bytes.now
+    }
+{
+    let mut word = word;
+    let mut rest = bytes;
+    while let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, others @ ..] = rest {
+        word = at(lanes, algorithm, 15, *b0 ^ lead(word, refin, 0))
+            .xor(at(lanes, algorithm, 14, *b1 ^ lead(word, refin, 1)))
+            .xor(at(lanes, algorithm, 13, *b2 ^ lead(word, refin, 2)))
+            .xor(at(lanes, algorithm, 12, *b3 ^ lead(word, refin, 3)))
+            .xor(at(lanes, algorithm, 11, *b4 ^ lead(word, refin, 4)))
+            .xor(at(lanes, algorithm, 10, *b5 ^ lead(word, refin, 5)))
+            .xor(at(lanes, algorithm, 9, *b6 ^ lead(word, refin, 6)))
+            .xor(at(lanes, algorithm, 8, *b7 ^ lead(word, refin, 7)))
+            .xor(at(lanes, algorithm, 7, *b8 ^ lead(word, refin, 8)))
+            .xor(at(lanes, algorithm, 6, *b9 ^ lead(word, refin, 9)))
+            .xor(at(lanes, algorithm, 5, *b10 ^ lead(word, refin, 10)))
+            .xor(at(lanes, algorithm, 4, *b11 ^ lead(word, refin, 11)))
+            .xor(at(lanes, algorithm, 3, *b12 ^ lead(word, refin, 12)))
+            .xor(at(lanes, algorithm, 2, *b13 ^ lead(word, refin, 13)))
+            .xor(at(lanes, algorithm, 1, *b14 ^ lead(word, refin, 14)))
+            .xor(at(lanes, algorithm, 0, *b15 ^ lead(word, refin, 15)));
+        rest = others;
+    }
+    bytewise(&lanes[0], algorithm, refin, word, rest)
+}

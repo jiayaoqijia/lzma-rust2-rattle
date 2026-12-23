@@ -1,0 +1,96 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws of the CRC, for proofs about programs that use it.
+
+pub mod Bits
+pub mod Register
+pub mod Division
+pub mod Quotient
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌*◌, ◌<◌, ◌^◌
+from Rattle.crc.specs.Crc use
+    Parameters, Running, begun, continued, crc_from, generator, remainder, residue_of, reversed, sent, shown,
+    start
+from Rattle.crc.specs.Lemmas.Bits use back, reversed-xor
+from Rattle.crc.specs.Lemmas.Division use fed-append
+from native.Bits use bit_xor_assoc, digit_laws, eq_of_test_bit-eq, two-pow-pos
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A message in pieces
+
+-- What a `Digest` holds after each piece in turn
+unfoldable pub all_continued : Running → List (List ℕ) → Running
+all_continued it [] = it
+all_continued it (piece ∷ rest) = all_continued (continued it piece) rest
+
+unfoldable pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (piece ∷ rest) = piece ++ joined rest
+
+small-start : (alg : Parameters) (initial : ℕ) → start alg.width initial < 2 ^ alg.width
+small-start alg initial = mod-lt initial (two-pow-pos alg.width)
+
+pub continued-continued : (it : Running) (xs ys : List ℕ)
+    → it.register < 2 ^ it.algorithm.width
+    → continued (continued it xs) ys ≡ continued it (xs ++ ys)
+continued-continued it xs ys small =
+    ap (λ register. record { algorithm = it.algorithm; register = register })
+      (fed-append it.algorithm it.register xs ys small)
+
+-- The two pieces of a `Digest` that begins there
+pub begun-continued : (alg : Parameters) (initial : ℕ) (xs ys : List ℕ)
+    → shown alg (continued (continued (begun alg initial) xs) ys).register ≡ crc_from alg initial (xs ++ ys)
+begun-continued alg initial xs ys =
+    ap (λ it. shown alg it.register) (continued-continued (begun alg initial) xs ys (small-start alg initial))
+
+pub all-continued : (it : Running) (first : List ℕ) (pieces : List (List ℕ))
+    → it.register < 2 ^ it.algorithm.width
+    → all_continued (continued it first) pieces ≡ continued it (first ++ joined pieces)
+unfolding all_continued joined
+all-continued it first [] small = ap (continued it) (sym (append-nil first))
+all-continued it first (piece ∷ rest) small =
+    ap (λ now. all_continued now rest) (continued-continued it first piece small)
+    ∙ all-continued it (first ++ piece) rest small
+    ∙ ap (continued it) (append_assoc first piece (joined rest))
+
+-- However a message is cut, the CRC is that of all of it.
+pub in_pieces : (alg : Parameters) (initial : ℕ) (pieces : List (List ℕ))
+    → shown alg (all_continued (continued (begun alg initial) []) pieces).register
+    ≡ crc_from alg initial (joined pieces)
+in_pieces alg initial pieces =
+    ap (λ it. shown alg it.register) (all-continued (begun alg initial) [] pieces (small-start alg initial))
+
+-- ---- The residue
+
+sent-sent : (refout : Bool) (w n : ℕ)
+    → n < 2 ^ w
+    → cond refout (reversed w (cond refout (reversed w n) n)) (cond refout (reversed w n) n) ≡ n
+sent-sent true w n small = back w n small
+sent-sent false w n small = refl
+
+sent-xor : (refout : Bool) (w a b : ℕ)
+    → cond refout (reversed w (bit_xor a b)) (bit_xor a b)
+    ≡ bit_xor (cond refout (reversed w a) a) (cond refout (reversed w b) b)
+sent-xor true w a b = reversed-xor w a b
+sent-xor false w a b = refl
+
+-- The CRC that is shown of a register follows the message, in the order of its powers. The register then shows
+-- `residue`, if `xorout` isn't added, whatever it held.
+pub codeword : (alg : Parameters) (register : ℕ)
+    → register < 2 ^ alg.width
+    → sent alg
+        (remainder alg.width (generator alg) alg.width
+          (bit_xor register (sent alg (shown alg register)) * 2 ^ alg.width))
+    ≡ residue_of alg
+unfolding shown residue_of
+codeword alg r small =
+    ap (λ it. sent alg (remainder alg.width (generator alg) alg.width (it * 2 ^ alg.width)))
+      (ap (bit_xor r)
+          (sent-xor alg.refout alg.width _ alg.xorout
+            ∙ ap (λ it. bit_xor it (sent alg alg.xorout)) (sent-sent alg.refout alg.width r small))
+        ∙ sym (bit_xor_assoc r r (sent alg alg.xorout))
+        ∙ eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf)

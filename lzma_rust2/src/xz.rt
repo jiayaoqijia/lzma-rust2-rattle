@@ -1,0 +1,427 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The .xz format (The .xz File Format, version 1.2.1): streams of blocks, each with a header and a check, an index
+//! and a footer. Only blocks with a single LZMA2 filter are decoded.
+
+use core::marker::Model;
+use crc::{Crc, CRC_32_ISO_HDLC, CRC_64_XZ};
+use crate::lzma2;
+use crate::lzma2::byte;
+use crate::{le32, le64, Error};
+
+/// The CRC-32 of `b`.
+pub fn crc32(b: &[u8]) -> u64
+    ensures { result ≡ specs.crc32 b.now }
+{
+    Crc::<u32>::new(&CRC_32_ISO_HDLC).checksum(b) as u64
+}
+
+/// The CRC-64 of `b`.
+pub fn crc64(b: &[u8]) -> u64
+    ensures { result ≡ specs.crc64 b.now }
+{
+    Crc::<u64>::new(&CRC_64_XZ).checksum(b)
+}
+
+/// Whether the bytes from `a` up to `b` are all 0.
+pub fn zeros(inp: &[u8], a: usize, b: usize) -> bool
+    requires { (a ≤ b) × (b ≤ length inp.now) }
+    ensures { result ≡ specs.zeros inp.now a b }
+{
+    let mut z: Vec<u8> = Vec::new();
+    z.resize(b - a, 0);
+    inp[a..b] == z[..]
+}
+
+/// A variable-length integer at place `i`, and the place after it.
+pub fn varint(inp: &[u8], i: usize) -> Result<(u64, usize), Error>
+    ensures { result ≡ specs.varint inp.now i }
+    ensures sizes { (v : ℕ × ℕ) → result ≡ Ok v → (i < v.1) × (v.1 ≤ length inp.now) × (v.0 < 2 ^ 63) }
+{
+    let mut n: u32 = 0;
+    let mut acc: u64 = 0;
+    let mut p: u64 = 1;
+    let mut j = i;
+    while n < 9 {
+        if j >= inp.len() {
+            return Err(Error::Eof);
+        }
+        let b = byte(inp, j) as u64;
+        if b < 128 {
+            if b == 0 && n > 0 {
+                return Err(Error::Data);
+            }
+            return Ok((acc + b * p, j + 1));
+        }
+        acc = acc + (b - 128) * p;
+        p = p * 128;
+        j += 1;
+        n += 1;
+    }
+    Err(Error::Data)
+}
+
+/// A variable-length integer at place `i` if `there`, else 0 in no bytes.
+pub fn opt_vi(inp: &[u8], i: usize, there: bool) -> Result<(u64, usize), Error>
+    requires { i ≤ length inp.now }
+    ensures { result ≡ specs.opt_vi inp.now i there }
+    ensures sizes { (v : ℕ × ℕ) → result ≡ Ok v → (i ≤ v.1) × (v.1 ≤ length inp.now) × (v.0 < 2 ^ 63) }
+{
+    if there { varint(inp, i) } else { Ok((0, i)) }
+}
+
+/// The size of the check of type `t`.
+pub fn check_size(t: u32) -> usize
+    ensures { result ≡ specs.check_size t }
+    ensures below { result ≤ 32 }
+{
+    if t == 1 { 4 } else if t == 4 { 8 } else if t == 10 { 32 } else { 0 }
+}
+
+/// Whether the check of type `t` of `data`, stored at place `i`, holds.
+pub fn check(t: u32, bytes: &[u8], inp: &[u8], i: usize) -> bool
+    requires { i + specs.check_size t ≤ length inp.now }
+    ensures { result ≡ specs.check_ok t bytes.now inp.now i }
+{
+    if t == 1 {
+        le32(inp, i) == crc32(bytes)
+    } else if t == 4 {
+        le64(inp, i) == crc64(bytes)
+    } else if t == 10 {
+        let h = sha256::SHA256(bytes);
+        inp[i..i + 32] == h[..]
+    } else {
+        true
+    }
+}
+
+/// The Stream Header at place `i`. It gives the check type.
+pub fn sheader(inp: &[u8], i: usize) -> Result<u32, Error>
+    requires { i ≤ length inp.now }
+    ensures { result ≡ specs.sheader inp.now i }
+    ensures sizes { (t : ℕ) → result ≡ Ok t → (i + 12 ≤ length inp.now) × (t < 16) }
+{
+    if inp.len() < i + 12 {
+        return Err(Error::Eof);
+    }
+    if !(byte(inp, i) == 253 && byte(inp, i + 1) == 55 && byte(inp, i + 2) == 122 && byte(inp, i + 3) == 88 && byte(inp, i + 4) == 90
+        && byte(inp, i + 5) == 0)
+    {
+        return Err(Error::Data);
+    }
+    if crc32(&inp[i + 6..i + 8]) != le32(inp, i + 8) {
+        return Err(Error::Check);
+    }
+    if byte(inp, i + 6) != 0 || byte(inp, i + 7) > 15 {
+        return Err(Error::Unsupported);
+    }
+    let t = byte(inp, i + 7);
+    if !(t == 0 || t == 1 || t == 4 || t == 10) {
+        return Err(Error::Unsupported);
+    }
+    Ok(t)
+}
+
+/// The Stream Footer at place `j`, for check type `t` and an Index of `isz` bytes. It gives the place after it.
+pub fn footer(inp: &[u8], j: usize, t: u32, isz: usize) -> Result<usize, Error>
+    requires { j ≤ length inp.now }
+    ensures { result ≡ specs.footer inp.now j t isz }
+    ensures sizes { (e : ℕ) → result ≡ Ok e → (j < e) × (e ≤ length inp.now) }
+{
+    if inp.len() < j + 12 {
+        return Err(Error::Eof);
+    }
+    if !(byte(inp, j + 10) == 89 && byte(inp, j + 11) == 90) {
+        return Err(Error::Data);
+    }
+    if crc32(&inp[j + 4..j + 10]) != le32(inp, j) {
+        return Err(Error::Check);
+    }
+    if !(byte(inp, j + 8) == 0 && byte(inp, j + 9) == t) {
+        return Err(Error::Data);
+    }
+    if (le32(inp, j + 4) + 1) * 4 != isz as u64 {
+        return Err(Error::Data);
+    }
+    Ok(j + 12)
+}
+
+/// What a Block Header says.
+#[derive(Clone, Copy)]
+pub struct Blk {
+    pub hsize: usize,
+    pub has_c: bool,
+    pub csz: u64,
+    pub has_u: bool,
+    pub usz: u64,
+    pub dict: u64,
+}
+
+impl Model for Blk {
+    ghost Value = { specs.Blk };
+    ghost Blk = {
+        λ hsize has_c csz has_u usz dict.
+          record { hsize = hsize; has_c = has_c; csz = csz; has_u = has_u; usz = usz; dict = dict }
+    };
+}
+
+/// The dictionary size of the LZMA2 properties byte `b`, at most 40.
+pub fn dict_of(b: u32) -> u64
+    requires { b ≤ 40 }
+    ensures { result ≡ specs.dict_of b }
+    ensures below { result < 2 ^ 32 }
+{
+    if b == 40 {
+        return 4294967295;
+    }
+    let mut v: u64 = 2 + (b % 2) as u64;
+    let mut k: u32 = 0;
+    while k < b / 2 + 11 {
+        v = v * 2;
+        k += 1;
+    }
+    v
+}
+
+/// The Block Header at place `i`.
+pub fn bheader(inp: &[u8], i: usize) -> Result<Blk, Error>
+    requires { (i < length inp.now) × (specs.at inp.now i ≢ 0) }
+    ensures { result ≡ specs.bheader inp.now i }
+    ensures sizes {
+        (b : specs.Blk) → result ≡ Ok b → (4 ≤ b.hsize) × (i + b.hsize ≤ length inp.now) × (b.csz < 2 ^ 63)
+          × (b.usz < 2 ^ 63) × (b.dict < 2 ^ 32)
+    }
+{
+    let hs = (byte(inp, i) as usize + 1) * 4;
+    if inp.len() < i + hs {
+        return Err(Error::Eof);
+    }
+    let hend = i + hs - 4;
+    if crc32(&inp[i..hend]) != le32(inp, hend) {
+        return Err(Error::Check);
+    }
+    let fl = byte(inp, i + 1);
+    if fl / 4 % 16 != 0 {
+        return Err(Error::Unsupported);
+    }
+    let hb = &inp[..hend];
+    let has_c = fl / 64 % 2 == 1;
+    let has_u = fl / 128 == 1;
+    let c = match opt_vi(hb, i + 2, has_c) {
+        Ok(v) => v,
+        Err(_) => return Err(Error::Data),
+    };
+    if has_c && c.0 == 0 {
+        return Err(Error::Data);
+    }
+    let u = match opt_vi(hb, c.1, has_u) {
+        Ok(v) => v,
+        Err(_) => return Err(Error::Data),
+    };
+    if fl % 4 != 0 {
+        return Err(Error::Unsupported);
+    }
+    let id = match varint(hb, u.1) {
+        Ok(v) => v,
+        Err(_) => return Err(Error::Data),
+    };
+    if id.0 != 33 {
+        return Err(Error::Unsupported);
+    }
+    let ps = match varint(hb, id.1) {
+        Ok(v) => v,
+        Err(_) => return Err(Error::Data),
+    };
+    if ps.0 != 1 {
+        return Err(Error::Unsupported);
+    }
+    if hend < ps.1 + 1 {
+        return Err(Error::Data);
+    }
+    let db = byte(inp, ps.1);
+    if db > 40 {
+        return Err(Error::Unsupported);
+    }
+    if !zeros(inp, ps.1 + 1, hend) {
+        return Err(Error::Unsupported);
+    }
+    Ok(Blk { hsize: hs, has_c: has_c, csz: c.0, has_u: has_u, usz: u.0, dict: dict_of(db) })
+}
+
+/// One record of an Index at place `q`, which must give the sizes `a` and `b`. It gives the place after it.
+pub fn record(inp: &[u8], q: usize, a: u64, b: u64) -> Result<usize, Error>
+    ensures { result ≡ specs.idx_one inp.now q a b }
+    ensures sizes { (r : ℕ) → result ≡ Ok r → (q < r) × (r ≤ length inp.now) }
+{
+    let x = match varint(inp, q) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if x.0 != a {
+        return Err(Error::Data);
+    }
+    let y = match varint(inp, x.1) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if y.0 != b {
+        return Err(Error::Data);
+    }
+    Ok(y.1)
+}
+
+/// The end of an Index that started at `p`, after its records at `q`: zeros up to a multiple of 4 bytes, and the
+/// CRC-32. It gives the place after it.
+pub fn index_end(inp: &[u8], p: usize, q: usize) -> Result<usize, Error>
+    requires { (p < q) × (q ≤ length inp.now) }
+    ensures { result ≡ specs.idx_end inp.now p (Ok q) }
+    ensures sizes { (r : ℕ) → result ≡ Ok r → (p < r) × (r ≤ length inp.now) }
+{
+    let pad = (4 - (q - p) % 4) % 4;
+    if inp.len() < q + pad + 4 {
+        return Err(Error::Eof);
+    }
+    if !zeros(inp, q, q + pad) {
+        return Err(Error::Data);
+    }
+    if crc32(&inp[p..q + pad]) != le32(inp, q + pad) {
+        return Err(Error::Check);
+    }
+    Ok(q + pad + 4)
+}
+
+/// The Index at place `p`, against the Unpadded and Uncompressed Sizes of the Blocks. It gives the place after it.
+pub fn index(inp: &[u8], p: usize, ups: &[u64], uns: &[u64]) -> Result<usize, Error>
+    requires { (p < length inp.now) × (length ups.now ≡ length uns.now) }
+    ensures { result ≡ specs.index inp.now p ups.now uns.now }
+    ensures sizes { (q : ℕ) → result ≡ Ok q → (p < q) × (q ≤ length inp.now) }
+{
+    let c = match varint(inp, p + 1) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if c.0 != ups.len() as u64 {
+        return Err(Error::Data);
+    }
+    let mut q = c.1;
+    let mut k: usize = 0;
+    while k < ups.len() {
+        q = match record(inp, q, ups[k], uns[k]) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        k += 1;
+    }
+    index_end(inp, p, q)
+}
+
+/// The Block at place `p` of a stream with check type `t`, decoded into `out` from place `d`. It gives the number of
+/// bytes out, the place after the Block, and its Unpadded Size.
+pub fn block(inp: &[u8], p: usize, t: u32, out: &mut [u8], d: usize) -> Result<(usize, usize, u64), Error>
+    requires { (p < length inp.now) × (specs.at inp.now p ≢ 0) × (d ≤ length out.old) }
+    ensures size { length out.new ≡ length out.old }
+    ensures place {
+        (w : ℕ × ℕ × ℕ) → result ≡ Ok w → (p < w.1) × (w.1 ≤ length inp.now) × (d + w.0 ≤ length out.old)
+    }
+{
+    let b = match bheader(inp, p) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let s = p + b.hsize;
+    let r = match lzma2::lzma2(&inp[s..], b.dict, &mut out[d..]) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    if b.has_u && r.0 as u64 != b.usz {
+        return Err(Error::Data);
+    }
+    if b.has_c && r.1 as u64 != b.csz {
+        return Err(Error::Data);
+    }
+    let q = s + r.1;
+    let pad = (4 - (b.hsize + r.1) % 4) % 4;
+    let cs = check_size(t);
+    if inp.len() < q + pad + cs {
+        return Err(Error::Eof);
+    }
+    if !zeros(inp, q, q + pad) {
+        return Err(Error::Data);
+    }
+    if !check(t, &out[d..d + r.0], inp, q + pad) {
+        return Err(Error::Check);
+    }
+    Ok((r.0, q + pad + cs, (b.hsize + r.1 + cs) as u64))
+}
+
+/// The stream at place `i`, decoded into `out` from place `d`. It gives the end of the output and of the stream.
+pub fn stream(inp: &[u8], i: usize, out: &mut [u8], d0: usize) -> Result<(usize, usize), Error>
+    requires { (i < length inp.now) × (d0 ≤ length out.old) }
+    ensures size { length out.new ≡ length out.old }
+    ensures place {
+        (w : ℕ × ℕ) → result ≡ Ok w → (d0 ≤ w.0) × (w.0 ≤ length out.old) × (i < w.1) × (w.1 ≤ length inp.now)
+    }
+{
+    let t = match sheader(inp, i) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let mut ups: Vec<u64> = Vec::new();
+    let mut uns: Vec<u64> = Vec::new();
+    let mut p = i + 12;
+    let mut d = d0;
+    'blocks: while p < inp.len() && byte(inp, p) != 0 {
+        let w = match block(inp, p, t, out, d) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        ups.push(w.2);
+        uns.push(w.0 as u64);
+        d = d + w.0;
+        p = w.1;
+    }
+    if p >= inp.len() {
+        return Err(Error::Eof);
+    }
+    let q = match index(inp, p, &ups, &uns) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let e = match footer(inp, q, t, q - p) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    Ok((d, e))
+}
+
+/// A whole .xz file: one or more streams, with Stream Padding of 4 zero bytes at a time between and after them. It
+/// gives the number of bytes out.
+pub fn file(inp: &[u8], out: &mut [u8]) -> Result<usize, Error>
+    ensures size { length out.new ≡ length out.old }
+    ensures place { (n : ℕ) → result ≡ Ok n → n ≤ length out.old }
+{
+    let mut i: usize = 0;
+    let mut d: usize = 0;
+    let mut first = true;
+    'streams: while i < inp.len() {
+        if !first && inp[i] == 0 {
+            if inp.len() < i + 4 || !zeros(inp, i, i + 4) {
+                return Err(Error::Data);
+            }
+            i += 4;
+        } else {
+            let w = match stream(inp, i, out, d) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            d = w.0;
+            i = w.1;
+            first = false;
+        }
+    }
+    if first {
+        return Err(Error::Eof);
+    }
+    Ok(d)
+}

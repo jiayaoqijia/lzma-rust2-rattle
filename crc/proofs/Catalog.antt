@@ -1,0 +1,516 @@
+-- Copyright 2026 The crc-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The proof checker divides here: for each algorithm of the catalog, the CRC of the bytes of "123456789" is its
+-- `check`, and what a register shows after a message and its CRC is its `residue`. Its width fits its word, as the
+-- constructors ask.
+from RattleGenerated.Prelude use ThisTarget
+mod Catalog {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.crc.specs.Crc use
+    Fits, Parameters, crc, fed, generator, message, numbers, remainder, residue_of, reversed, shown
+from Rattle.crc.crate.contracts {𝓁} use
+    algorithm-CRC_3_GSM-value, algorithm-CRC_3_ROHC-value, algorithm-CRC_4_G_704-value,
+    algorithm-CRC_4_INTERLAKEN-value, algorithm-CRC_5_EPC_C1G2-value, algorithm-CRC_5_G_704-value,
+    algorithm-CRC_5_USB-value, algorithm-CRC_6_CDMA2000_A-value, algorithm-CRC_6_CDMA2000_B-value,
+    algorithm-CRC_6_DARC-value, algorithm-CRC_6_G_704-value, algorithm-CRC_6_GSM-value, algorithm-CRC_7_MMC-value,
+    algorithm-CRC_7_ROHC-value, algorithm-CRC_7_UMTS-value, algorithm-CRC_8_AUTOSAR-value,
+    algorithm-CRC_8_BLUETOOTH-value, algorithm-CRC_8_CDMA2000-value, algorithm-CRC_8_DARC-value,
+    algorithm-CRC_8_DVB_S2-value, algorithm-CRC_8_GSM_A-value, algorithm-CRC_8_GSM_B-value,
+    algorithm-CRC_8_HITAG-value, algorithm-CRC_8_I_432_1-value, algorithm-CRC_8_I_CODE-value,
+    algorithm-CRC_8_LTE-value, algorithm-CRC_8_MAXIM_DOW-value, algorithm-CRC_8_MIFARE_MAD-value,
+    algorithm-CRC_8_NRSC_5-value, algorithm-CRC_8_OPENSAFETY-value, algorithm-CRC_8_ROHC-value,
+    algorithm-CRC_8_SAE_J1850-value, algorithm-CRC_8_SMBUS-value, algorithm-CRC_8_TECH_3250-value,
+    algorithm-CRC_8_WCDMA-value, algorithm-CRC_10_ATM-value, algorithm-CRC_10_CDMA2000-value,
+    algorithm-CRC_10_GSM-value, algorithm-CRC_11_FLEXRAY-value, algorithm-CRC_11_UMTS-value,
+    algorithm-CRC_12_CDMA2000-value, algorithm-CRC_12_DECT-value, algorithm-CRC_12_GSM-value,
+    algorithm-CRC_12_UMTS-value, algorithm-CRC_13_BBC-value, algorithm-CRC_14_DARC-value,
+    algorithm-CRC_14_GSM-value, algorithm-CRC_15_CAN-value, algorithm-CRC_15_MPT1327-value,
+    algorithm-CRC_16_ARC-value, algorithm-CRC_16_CDMA2000-value, algorithm-CRC_16_CMS-value,
+    algorithm-CRC_16_DDS_110-value, algorithm-CRC_16_DECT_R-value, algorithm-CRC_16_DECT_X-value,
+    algorithm-CRC_16_DNP-value, algorithm-CRC_16_EN_13757-value, algorithm-CRC_16_GENIBUS-value,
+    algorithm-CRC_16_GSM-value, algorithm-CRC_16_IBM_3740-value, algorithm-CRC_16_IBM_SDLC-value,
+    algorithm-CRC_16_ISO_IEC_14443_3_A-value, algorithm-CRC_16_KERMIT-value, algorithm-CRC_16_LJ1200-value,
+    algorithm-CRC_16_M17-value, algorithm-CRC_16_MAXIM_DOW-value, algorithm-CRC_16_MCRF4XX-value,
+    algorithm-CRC_16_MODBUS-value, algorithm-CRC_16_NRSC_5-value, algorithm-CRC_16_OPENSAFETY_A-value,
+    algorithm-CRC_16_OPENSAFETY_B-value, algorithm-CRC_16_PROFIBUS-value, algorithm-CRC_16_RIELLO-value,
+    algorithm-CRC_16_SPI_FUJITSU-value, algorithm-CRC_16_T10_DIF-value, algorithm-CRC_16_TELEDISK-value,
+    algorithm-CRC_16_TMS37157-value, algorithm-CRC_16_UMTS-value, algorithm-CRC_16_USB-value,
+    algorithm-CRC_16_XMODEM-value, algorithm-CRC_17_CAN_FD-value, algorithm-CRC_21_CAN_FD-value,
+    algorithm-CRC_24_BLE-value, algorithm-CRC_24_FLEXRAY_A-value, algorithm-CRC_24_FLEXRAY_B-value,
+    algorithm-CRC_24_INTERLAKEN-value, algorithm-CRC_24_LTE_A-value, algorithm-CRC_24_LTE_B-value,
+    algorithm-CRC_24_OPENPGP-value, algorithm-CRC_24_OS_9-value, algorithm-CRC_30_CDMA-value,
+    algorithm-CRC_31_PHILIPS-value, algorithm-CRC_32_AIXM-value, algorithm-CRC_32_AUTOSAR-value,
+    algorithm-CRC_32_BASE91_D-value, algorithm-CRC_32_BZIP2-value, algorithm-CRC_32_CD_ROM_EDC-value,
+    algorithm-CRC_32_CKSUM-value, algorithm-CRC_32_ISCSI-value, algorithm-CRC_32_ISO_HDLC-value,
+    algorithm-CRC_32_JAMCRC-value, algorithm-CRC_32_MEF-value, algorithm-CRC_32_MPEG_2-value,
+    algorithm-CRC_32_XFER-value, algorithm-CRC_40_GSM-value, algorithm-CRC_64_ECMA_182-value,
+    algorithm-CRC_64_GO_ISO-value, algorithm-CRC_64_MS-value, algorithm-CRC_64_NVME-value,
+    algorithm-CRC_64_REDIS-value, algorithm-CRC_64_WE-value, algorithm-CRC_64_XZ-value,
+    algorithm-CRC_82_DARC-value
+from Rattle.crc.types use Algorithm
+from native.Bits use test_bit
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub digits : List ℕ
+digits = 49 ∷ 50 ∷ 51 ∷ 52 ∷ 53 ∷ 54 ∷ 55 ∷ 56 ∷ 57 ∷ []
+
+abbrev pub Checked : (bits : ℕ) → Parameters → Type 0
+Checked bits alg = (crc alg digits ≡ alg.check) × (residue_of alg ≡ alg.residue) × Fits bits alg
+
+abbrev pub plain : Algorithm ℕ → Parameters
+plain = numbers (λ word. word)
+
+pub CRC_3_GSM : Checked 8 (plain algorithm-CRC_3_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_3_GSM = (refl, refl, (omega, omega))
+
+pub CRC_3_ROHC : Checked 8 (plain algorithm-CRC_3_ROHC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_3_ROHC = (refl, refl, (omega, omega))
+
+pub CRC_4_G_704 : Checked 8 (plain algorithm-CRC_4_G_704-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_4_G_704 = (refl, refl, (omega, omega))
+
+pub CRC_4_INTERLAKEN : Checked 8 (plain algorithm-CRC_4_INTERLAKEN-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_4_INTERLAKEN = (refl, refl, (omega, omega))
+
+pub CRC_5_EPC_C1G2 : Checked 8 (plain algorithm-CRC_5_EPC_C1G2-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_5_EPC_C1G2 = (refl, refl, (omega, omega))
+
+pub CRC_5_G_704 : Checked 8 (plain algorithm-CRC_5_G_704-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_5_G_704 = (refl, refl, (omega, omega))
+
+pub CRC_5_USB : Checked 8 (plain algorithm-CRC_5_USB-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_5_USB = (refl, refl, (omega, omega))
+
+pub CRC_6_CDMA2000_A : Checked 8 (plain algorithm-CRC_6_CDMA2000_A-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_6_CDMA2000_A = (refl, refl, (omega, omega))
+
+pub CRC_6_CDMA2000_B : Checked 8 (plain algorithm-CRC_6_CDMA2000_B-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_6_CDMA2000_B = (refl, refl, (omega, omega))
+
+pub CRC_6_DARC : Checked 8 (plain algorithm-CRC_6_DARC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_6_DARC = (refl, refl, (omega, omega))
+
+pub CRC_6_G_704 : Checked 8 (plain algorithm-CRC_6_G_704-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_6_G_704 = (refl, refl, (omega, omega))
+
+pub CRC_6_GSM : Checked 8 (plain algorithm-CRC_6_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_6_GSM = (refl, refl, (omega, omega))
+
+pub CRC_7_MMC : Checked 8 (plain algorithm-CRC_7_MMC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_7_MMC = (refl, refl, (omega, omega))
+
+pub CRC_7_ROHC : Checked 8 (plain algorithm-CRC_7_ROHC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_7_ROHC = (refl, refl, (omega, omega))
+
+pub CRC_7_UMTS : Checked 8 (plain algorithm-CRC_7_UMTS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_7_UMTS = (refl, refl, (omega, omega))
+
+pub CRC_8_AUTOSAR : Checked 8 (plain algorithm-CRC_8_AUTOSAR-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_AUTOSAR = (refl, refl, (omega, omega))
+
+pub CRC_8_BLUETOOTH : Checked 8 (plain algorithm-CRC_8_BLUETOOTH-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_BLUETOOTH = (refl, refl, (omega, omega))
+
+pub CRC_8_CDMA2000 : Checked 8 (plain algorithm-CRC_8_CDMA2000-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_CDMA2000 = (refl, refl, (omega, omega))
+
+pub CRC_8_DARC : Checked 8 (plain algorithm-CRC_8_DARC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_DARC = (refl, refl, (omega, omega))
+
+pub CRC_8_DVB_S2 : Checked 8 (plain algorithm-CRC_8_DVB_S2-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_DVB_S2 = (refl, refl, (omega, omega))
+
+pub CRC_8_GSM_A : Checked 8 (plain algorithm-CRC_8_GSM_A-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_GSM_A = (refl, refl, (omega, omega))
+
+pub CRC_8_GSM_B : Checked 8 (plain algorithm-CRC_8_GSM_B-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_GSM_B = (refl, refl, (omega, omega))
+
+pub CRC_8_HITAG : Checked 8 (plain algorithm-CRC_8_HITAG-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_HITAG = (refl, refl, (omega, omega))
+
+pub CRC_8_I_432_1 : Checked 8 (plain algorithm-CRC_8_I_432_1-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_I_432_1 = (refl, refl, (omega, omega))
+
+pub CRC_8_I_CODE : Checked 8 (plain algorithm-CRC_8_I_CODE-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_I_CODE = (refl, refl, (omega, omega))
+
+pub CRC_8_LTE : Checked 8 (plain algorithm-CRC_8_LTE-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_LTE = (refl, refl, (omega, omega))
+
+pub CRC_8_MAXIM_DOW : Checked 8 (plain algorithm-CRC_8_MAXIM_DOW-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_MAXIM_DOW = (refl, refl, (omega, omega))
+
+pub CRC_8_MIFARE_MAD : Checked 8 (plain algorithm-CRC_8_MIFARE_MAD-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_MIFARE_MAD = (refl, refl, (omega, omega))
+
+pub CRC_8_NRSC_5 : Checked 8 (plain algorithm-CRC_8_NRSC_5-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_NRSC_5 = (refl, refl, (omega, omega))
+
+pub CRC_8_OPENSAFETY : Checked 8 (plain algorithm-CRC_8_OPENSAFETY-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_OPENSAFETY = (refl, refl, (omega, omega))
+
+pub CRC_8_ROHC : Checked 8 (plain algorithm-CRC_8_ROHC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_ROHC = (refl, refl, (omega, omega))
+
+pub CRC_8_SAE_J1850 : Checked 8 (plain algorithm-CRC_8_SAE_J1850-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_SAE_J1850 = (refl, refl, (omega, omega))
+
+pub CRC_8_SMBUS : Checked 8 (plain algorithm-CRC_8_SMBUS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_SMBUS = (refl, refl, (omega, omega))
+
+pub CRC_8_TECH_3250 : Checked 8 (plain algorithm-CRC_8_TECH_3250-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_TECH_3250 = (refl, refl, (omega, omega))
+
+pub CRC_8_WCDMA : Checked 8 (plain algorithm-CRC_8_WCDMA-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_8_WCDMA = (refl, refl, (omega, omega))
+
+pub CRC_10_ATM : Checked 16 (plain algorithm-CRC_10_ATM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_10_ATM = (refl, refl, (omega, omega))
+
+pub CRC_10_CDMA2000 : Checked 16 (plain algorithm-CRC_10_CDMA2000-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_10_CDMA2000 = (refl, refl, (omega, omega))
+
+pub CRC_10_GSM : Checked 16 (plain algorithm-CRC_10_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_10_GSM = (refl, refl, (omega, omega))
+
+pub CRC_11_FLEXRAY : Checked 16 (plain algorithm-CRC_11_FLEXRAY-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_11_FLEXRAY = (refl, refl, (omega, omega))
+
+pub CRC_11_UMTS : Checked 16 (plain algorithm-CRC_11_UMTS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_11_UMTS = (refl, refl, (omega, omega))
+
+pub CRC_12_CDMA2000 : Checked 16 (plain algorithm-CRC_12_CDMA2000-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_12_CDMA2000 = (refl, refl, (omega, omega))
+
+pub CRC_12_DECT : Checked 16 (plain algorithm-CRC_12_DECT-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_12_DECT = (refl, refl, (omega, omega))
+
+pub CRC_12_GSM : Checked 16 (plain algorithm-CRC_12_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_12_GSM = (refl, refl, (omega, omega))
+
+pub CRC_12_UMTS : Checked 16 (plain algorithm-CRC_12_UMTS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_12_UMTS = (refl, refl, (omega, omega))
+
+pub CRC_13_BBC : Checked 16 (plain algorithm-CRC_13_BBC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_13_BBC = (refl, refl, (omega, omega))
+
+pub CRC_14_DARC : Checked 16 (plain algorithm-CRC_14_DARC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_14_DARC = (refl, refl, (omega, omega))
+
+pub CRC_14_GSM : Checked 16 (plain algorithm-CRC_14_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_14_GSM = (refl, refl, (omega, omega))
+
+pub CRC_15_CAN : Checked 16 (plain algorithm-CRC_15_CAN-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_15_CAN = (refl, refl, (omega, omega))
+
+pub CRC_15_MPT1327 : Checked 16 (plain algorithm-CRC_15_MPT1327-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_15_MPT1327 = (refl, refl, (omega, omega))
+
+pub CRC_16_ARC : Checked 16 (plain algorithm-CRC_16_ARC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_ARC = (refl, refl, (omega, omega))
+
+pub CRC_16_CDMA2000 : Checked 16 (plain algorithm-CRC_16_CDMA2000-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_CDMA2000 = (refl, refl, (omega, omega))
+
+pub CRC_16_CMS : Checked 16 (plain algorithm-CRC_16_CMS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_CMS = (refl, refl, (omega, omega))
+
+pub CRC_16_DDS_110 : Checked 16 (plain algorithm-CRC_16_DDS_110-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_DDS_110 = (refl, refl, (omega, omega))
+
+pub CRC_16_DECT_R : Checked 16 (plain algorithm-CRC_16_DECT_R-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_DECT_R = (refl, refl, (omega, omega))
+
+pub CRC_16_DECT_X : Checked 16 (plain algorithm-CRC_16_DECT_X-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_DECT_X = (refl, refl, (omega, omega))
+
+pub CRC_16_DNP : Checked 16 (plain algorithm-CRC_16_DNP-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_DNP = (refl, refl, (omega, omega))
+
+pub CRC_16_EN_13757 : Checked 16 (plain algorithm-CRC_16_EN_13757-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_EN_13757 = (refl, refl, (omega, omega))
+
+pub CRC_16_GENIBUS : Checked 16 (plain algorithm-CRC_16_GENIBUS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_GENIBUS = (refl, refl, (omega, omega))
+
+pub CRC_16_GSM : Checked 16 (plain algorithm-CRC_16_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_GSM = (refl, refl, (omega, omega))
+
+pub CRC_16_IBM_3740 : Checked 16 (plain algorithm-CRC_16_IBM_3740-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_IBM_3740 = (refl, refl, (omega, omega))
+
+pub CRC_16_IBM_SDLC : Checked 16 (plain algorithm-CRC_16_IBM_SDLC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_IBM_SDLC = (refl, refl, (omega, omega))
+
+pub CRC_16_ISO_IEC_14443_3_A : Checked 16 (plain algorithm-CRC_16_ISO_IEC_14443_3_A-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_ISO_IEC_14443_3_A = (refl, refl, (omega, omega))
+
+pub CRC_16_KERMIT : Checked 16 (plain algorithm-CRC_16_KERMIT-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_KERMIT = (refl, refl, (omega, omega))
+
+pub CRC_16_LJ1200 : Checked 16 (plain algorithm-CRC_16_LJ1200-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_LJ1200 = (refl, refl, (omega, omega))
+
+pub CRC_16_M17 : Checked 16 (plain algorithm-CRC_16_M17-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_M17 = (refl, refl, (omega, omega))
+
+pub CRC_16_MAXIM_DOW : Checked 16 (plain algorithm-CRC_16_MAXIM_DOW-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_MAXIM_DOW = (refl, refl, (omega, omega))
+
+pub CRC_16_MCRF4XX : Checked 16 (plain algorithm-CRC_16_MCRF4XX-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_MCRF4XX = (refl, refl, (omega, omega))
+
+pub CRC_16_MODBUS : Checked 16 (plain algorithm-CRC_16_MODBUS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_MODBUS = (refl, refl, (omega, omega))
+
+pub CRC_16_NRSC_5 : Checked 16 (plain algorithm-CRC_16_NRSC_5-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_NRSC_5 = (refl, refl, (omega, omega))
+
+pub CRC_16_OPENSAFETY_A : Checked 16 (plain algorithm-CRC_16_OPENSAFETY_A-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_OPENSAFETY_A = (refl, refl, (omega, omega))
+
+pub CRC_16_OPENSAFETY_B : Checked 16 (plain algorithm-CRC_16_OPENSAFETY_B-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_OPENSAFETY_B = (refl, refl, (omega, omega))
+
+pub CRC_16_PROFIBUS : Checked 16 (plain algorithm-CRC_16_PROFIBUS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_PROFIBUS = (refl, refl, (omega, omega))
+
+pub CRC_16_RIELLO : Checked 16 (plain algorithm-CRC_16_RIELLO-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_RIELLO = (refl, refl, (omega, omega))
+
+pub CRC_16_SPI_FUJITSU : Checked 16 (plain algorithm-CRC_16_SPI_FUJITSU-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_SPI_FUJITSU = (refl, refl, (omega, omega))
+
+pub CRC_16_T10_DIF : Checked 16 (plain algorithm-CRC_16_T10_DIF-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_T10_DIF = (refl, refl, (omega, omega))
+
+pub CRC_16_TELEDISK : Checked 16 (plain algorithm-CRC_16_TELEDISK-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_TELEDISK = (refl, refl, (omega, omega))
+
+pub CRC_16_TMS37157 : Checked 16 (plain algorithm-CRC_16_TMS37157-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_TMS37157 = (refl, refl, (omega, omega))
+
+pub CRC_16_UMTS : Checked 16 (plain algorithm-CRC_16_UMTS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_UMTS = (refl, refl, (omega, omega))
+
+pub CRC_16_USB : Checked 16 (plain algorithm-CRC_16_USB-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_USB = (refl, refl, (omega, omega))
+
+pub CRC_16_XMODEM : Checked 16 (plain algorithm-CRC_16_XMODEM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_16_XMODEM = (refl, refl, (omega, omega))
+
+pub CRC_17_CAN_FD : Checked 32 (plain algorithm-CRC_17_CAN_FD-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_17_CAN_FD = (refl, refl, (omega, omega))
+
+pub CRC_21_CAN_FD : Checked 32 (plain algorithm-CRC_21_CAN_FD-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_21_CAN_FD = (refl, refl, (omega, omega))
+
+pub CRC_24_BLE : Checked 32 (plain algorithm-CRC_24_BLE-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_BLE = (refl, refl, (omega, omega))
+
+pub CRC_24_FLEXRAY_A : Checked 32 (plain algorithm-CRC_24_FLEXRAY_A-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_FLEXRAY_A = (refl, refl, (omega, omega))
+
+pub CRC_24_FLEXRAY_B : Checked 32 (plain algorithm-CRC_24_FLEXRAY_B-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_FLEXRAY_B = (refl, refl, (omega, omega))
+
+pub CRC_24_INTERLAKEN : Checked 32 (plain algorithm-CRC_24_INTERLAKEN-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_INTERLAKEN = (refl, refl, (omega, omega))
+
+pub CRC_24_LTE_A : Checked 32 (plain algorithm-CRC_24_LTE_A-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_LTE_A = (refl, refl, (omega, omega))
+
+pub CRC_24_LTE_B : Checked 32 (plain algorithm-CRC_24_LTE_B-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_LTE_B = (refl, refl, (omega, omega))
+
+pub CRC_24_OPENPGP : Checked 32 (plain algorithm-CRC_24_OPENPGP-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_OPENPGP = (refl, refl, (omega, omega))
+
+pub CRC_24_OS_9 : Checked 32 (plain algorithm-CRC_24_OS_9-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_24_OS_9 = (refl, refl, (omega, omega))
+
+pub CRC_30_CDMA : Checked 32 (plain algorithm-CRC_30_CDMA-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_30_CDMA = (refl, refl, (omega, omega))
+
+pub CRC_31_PHILIPS : Checked 32 (plain algorithm-CRC_31_PHILIPS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_31_PHILIPS = (refl, refl, (omega, omega))
+
+pub CRC_32_AIXM : Checked 32 (plain algorithm-CRC_32_AIXM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_AIXM = (refl, refl, (omega, omega))
+
+pub CRC_32_AUTOSAR : Checked 32 (plain algorithm-CRC_32_AUTOSAR-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_AUTOSAR = (refl, refl, (omega, omega))
+
+pub CRC_32_BASE91_D : Checked 32 (plain algorithm-CRC_32_BASE91_D-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_BASE91_D = (refl, refl, (omega, omega))
+
+pub CRC_32_BZIP2 : Checked 32 (plain algorithm-CRC_32_BZIP2-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_BZIP2 = (refl, refl, (omega, omega))
+
+pub CRC_32_CD_ROM_EDC : Checked 32 (plain algorithm-CRC_32_CD_ROM_EDC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_CD_ROM_EDC = (refl, refl, (omega, omega))
+
+pub CRC_32_CKSUM : Checked 32 (plain algorithm-CRC_32_CKSUM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_CKSUM = (refl, refl, (omega, omega))
+
+pub CRC_32_ISCSI : Checked 32 (plain algorithm-CRC_32_ISCSI-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_ISCSI = (refl, refl, (omega, omega))
+
+pub CRC_32_ISO_HDLC : Checked 32 (plain algorithm-CRC_32_ISO_HDLC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_ISO_HDLC = (refl, refl, (omega, omega))
+
+pub CRC_32_JAMCRC : Checked 32 (plain algorithm-CRC_32_JAMCRC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_JAMCRC = (refl, refl, (omega, omega))
+
+pub CRC_32_MEF : Checked 32 (plain algorithm-CRC_32_MEF-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_MEF = (refl, refl, (omega, omega))
+
+pub CRC_32_MPEG_2 : Checked 32 (plain algorithm-CRC_32_MPEG_2-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_MPEG_2 = (refl, refl, (omega, omega))
+
+pub CRC_32_XFER : Checked 32 (plain algorithm-CRC_32_XFER-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_32_XFER = (refl, refl, (omega, omega))
+
+pub CRC_40_GSM : Checked 64 (plain algorithm-CRC_40_GSM-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_40_GSM = (refl, refl, (omega, omega))
+
+pub CRC_64_ECMA_182 : Checked 64 (plain algorithm-CRC_64_ECMA_182-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_ECMA_182 = (refl, refl, (omega, omega))
+
+pub CRC_64_GO_ISO : Checked 64 (plain algorithm-CRC_64_GO_ISO-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_GO_ISO = (refl, refl, (omega, omega))
+
+pub CRC_64_MS : Checked 64 (plain algorithm-CRC_64_MS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_MS = (refl, refl, (omega, omega))
+
+pub CRC_64_NVME : Checked 64 (plain algorithm-CRC_64_NVME-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_NVME = (refl, refl, (omega, omega))
+
+pub CRC_64_REDIS : Checked 64 (plain algorithm-CRC_64_REDIS-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_REDIS = (refl, refl, (omega, omega))
+
+pub CRC_64_WE : Checked 64 (plain algorithm-CRC_64_WE-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_WE = (refl, refl, (omega, omega))
+
+pub CRC_64_XZ : Checked 64 (plain algorithm-CRC_64_XZ-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_64_XZ = (refl, refl, (omega, omega))
+
+pub CRC_82_DARC : Checked 128 (plain algorithm-CRC_82_DARC-value)
+unfolding fed generator message remainder residue_of reversed shown test_bit
+CRC_82_DARC = (refl, refl, (omega, omega))

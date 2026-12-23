@@ -1,0 +1,175 @@
+// Copyright 2026 The crc-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The words that a register fits in.
+
+use crate::Algorithm;
+
+/// `u8`, `u16`, `u32`, `u64` or `u128`: what the code needs of such a type.
+pub trait Width: Copy + 'static {
+    /// How many bits it has.
+    ghost bits: { ℕ };
+
+    /// The number that a word is.
+    ghost value: { Self → ℕ };
+
+    /// Its size is some whole bytes, and at most 16 of them.
+    ghost size: { (bits % 8 ≡ 0) × (8 ≤ bits) × (bits ≤ 128) };
+
+    fn bits() -> u8
+        ensures { result ≡ bits };
+
+    fn of_byte(byte: u8) -> Self
+        ensures { value result ≡ byte };
+
+    fn low_byte(self) -> u8
+        ensures { result ≡ value self % 256 };
+
+    fn xor(self, other: Self) -> Self
+        ensures { value result ≡ bit_xor (value self) (value other) };
+
+    /// The word if `keep` holds, and otherwise 0.
+    fn only_if(self, keep: bool) -> Self
+        ensures { value result ≡ cond keep (value self) 0 };
+
+    fn up(self, places: u8) -> Self
+        requires { places < bits }
+        ensures { value result ≡ value self * 2 ^ places % 2 ^ bits };
+
+    fn down(self, places: u8) -> Self
+        requires { places < bits }
+        ensures { value result ≡ value self / 2 ^ places };
+
+    fn reversed(self) -> Self
+        ensures { value result ≡ specs.reversed bits (value self) };
+}
+
+macro_rules! widths {
+    ($($T:ident $bits:literal;)*) => {$(
+        impl Width for $T {
+            ghost bits = { $bits };
+            ghost value = { λ word. word };
+
+            #[inline(always)]
+            fn bits() -> u8 {
+                $bits
+            }
+
+            #[inline(always)]
+            fn of_byte(byte: u8) -> $T {
+                byte as $T
+            }
+
+            #[inline(always)]
+            fn low_byte(self) -> u8 {
+                (self as u128 % 256) as u8
+            }
+
+            #[inline(always)]
+            fn xor(self, other: $T) -> $T {
+                self ^ other
+            }
+
+            #[inline(always)]
+            fn only_if(self, keep: bool) -> $T {
+                if keep { self } else { 0 }
+            }
+
+            #[inline(always)]
+            fn up(self, places: u8) -> $T {
+                self << places
+            }
+
+            #[inline(always)]
+            fn down(self, places: u8) -> $T {
+                self >> places
+            }
+
+            #[inline(always)]
+            fn reversed(self) -> $T {
+                self.reverse_bits()
+            }
+        }
+    )*};
+}
+
+widths! {
+    u8 8;
+    u16 16;
+    u32 32;
+    u64 64;
+    u128 128;
+}
+
+/// A register, or another number of `width` bits, as the code keeps it.
+#[inline]
+pub(crate) fn start<W: Width>(algorithm: &Algorithm<W>, register: W) -> W
+    requires { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    ensures {
+        W-Width.value result ≡ specs.internal.stored W-Width.bits (specs.numbers W-Width.value algorithm.now)
+          (W-Width.value register)
+    }
+{
+    let above = W::bits() - algorithm.width;
+    if algorithm.refin { register.reversed().down(above) } else { register.up(above) }
+}
+
+/// What `finalize` gives for a register.
+#[inline]
+pub(crate) fn shown<W: Width>(algorithm: &Algorithm<W>, word: W) -> W
+    requires stored {
+        specs.internal.IsStored W-Width.bits (specs.numbers W-Width.value algorithm.now) (W-Width.value word)
+    }
+    requires fits { specs.Fits W-Width.bits (specs.numbers W-Width.value algorithm.now) }
+    ensures {
+        W-Width.value result ≡ specs.shown (specs.numbers W-Width.value algorithm.now)
+          (specs.internal.read W-Width.bits (specs.numbers W-Width.value algorithm.now) (W-Width.value word))
+    }
+{
+    let mut word = word;
+    if algorithm.refin != algorithm.refout {
+        word = word.reversed();
+    }
+    if !algorithm.refout {
+        word = word.down(W::bits() - algorithm.width);
+    }
+    word.xor(algorithm.xorout)
+}
+
+/// The byte of a register that the next byte but `place` is added to, or 0 if the register doesn't reach so far.
+#[inline(always)]
+pub(crate) fn lead<W: Width>(word: W, refin: bool, place: u8) -> u8
+    requires place { place < 16 }
+    requires small { W-Width.value word < 2 ^ W-Width.bits }
+    ensures {
+        result ≡ specs.internal.turned refin 8
+            (specs.internal.turned refin W-Width.bits (W-Width.value word) / 2 ^ (8 * place) % 256)
+    }
+{
+    let below = 8 * place;
+    if below >= W::bits() {
+        0
+    } else if refin {
+        word.down(below).low_byte()
+    } else {
+        word.down(W::bits() - 8 - below).low_byte()
+    }
+}
+
+/// What is left of a register when its next byte is taken off.
+#[inline(always)]
+pub(crate) fn rest<W: Width>(word: W, refin: bool) -> W
+    requires { W-Width.value word < 2 ^ W-Width.bits }
+    ensures {
+        W-Width.value result ≡ specs.internal.turned refin W-Width.bits
+            (specs.internal.turned refin W-Width.bits (W-Width.value word) / 2 ^ 8)
+    }
+{
+    if W::bits() <= 8 {
+        W::of_byte(0)
+    } else if refin {
+        word.down(8)
+    } else {
+        word.up(8)
+    }
+}

@@ -1,0 +1,241 @@
+// Copyright 2026 The lzma-rust2-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! LZMA, LZMA2 and XZ decoding, as the Rust crate `lzma-rust2` does it, with contracts that follow the LZMA
+//! specification and the .xz file format.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod lzma;
+pub mod lzma2;
+pub mod rc;
+pub mod xz;
+
+/// What is wrong with a compressed input.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// The input ends before the data does.
+    Eof,
+    /// The data is not valid.
+    Data,
+    /// A check value does not match the data.
+    Check,
+    /// The data needs a feature this port does not have: a filter other than LZMA2, or an unknown check.
+    Unsupported,
+    /// The data is longer than the limit the caller gave.
+    Limit,
+}
+
+/// Reads `n` bytes at place `i`, the first one lowest.
+pub fn le32(inp: &[u8], i: usize) -> u64
+    requires { i + 4 ≤ length inp.now }
+    ensures { result ≡ specs.le_n inp.now i 4 }
+    ensures below { result < 4294967296 }
+{
+    inp[i] as u64 + 256 * (inp[i + 1] as u64 + 256 * (inp[i + 2] as u64 + 256 * (inp[i + 3] as u64)))
+}
+
+pub fn le64(inp: &[u8], i: usize) -> u64
+    requires { i + 8 ≤ length inp.now }
+    ensures { result ≡ specs.le_n inp.now i 8 }
+{
+    le32(inp, i) + 4294967296 * le32(inp, i + 4)
+}
+
+/// Decodes a .lzma file into at most `limit` bytes.
+pub fn decode_lzma(input: &[u8], limit: usize) -> Result<Vec<u8>, Error>
+    ensures { result ≡ specs.lzma_file input.now limit }
+{
+    if input.len() < 13 {
+        return Err(Error::Eof);
+    }
+    let p = input[0] as u32;
+    if p > 224 {
+        return Err(Error::Data);
+    }
+    let dict = le32(input, 1);
+    let size = le64(input, 5);
+    let known = size != 18446744073709551615;
+    let room = if known && size < limit as u64 { size as usize } else { limit };
+    let mut out: Vec<u8> = Vec::new();
+    out.resize(room, 0);
+    match lzma::raw(&input[13..], p % 9, p / 9 % 5, p / 45, dict, known, size, out.as_mut_slice()) {
+        Ok(r) => {
+            out.truncate(r.0);
+            Ok(out)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Decodes a raw LZMA2 stream with dictionary size `dict` into at most `limit` bytes. Bytes after its end are not
+/// read.
+pub fn decode_lzma2(input: &[u8], dict: u32, limit: usize) -> Result<Vec<u8>, Error>
+    ensures { result ≡ specs.bytes_of (specs.lzma2 input.now dict limit) }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.resize(limit, 0);
+    match lzma2::lzma2(input, dict as u64, out.as_mut_slice()) {
+        Ok(r) => {
+            out.truncate(r.0);
+            Ok(out)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Decodes a .xz file, one or more streams with their padding, into at most `limit` bytes. Each header, check,
+/// index and footer is read as the format defines it; how they join into a whole file is tested, not proved.
+pub fn decode_xz(input: &[u8], limit: usize) -> Result<Vec<u8>, Error>
+    ensures { (v : List ℕ) → result ≡ Ok v → length v ≤ limit }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.resize(limit, 0);
+    match xz::file(input, out.as_mut_slice()) {
+        Ok(n) => {
+            out.truncate(n);
+            Ok(out)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// A .lzma file, decoded into memory and handed out in pieces, as `std::io::Read` does.
+///
+/// The crate's `LzmaReader` reads its source as it goes and keeps only the dictionary; this one decodes the whole
+/// file first, at most `limit` bytes, so it needs that much memory.
+#[derive(Drop)]
+pub struct LzmaReader {
+    out: Vec<u8>,
+    pos: usize,
+
+    ghost within: { pos ≤ length out },
+}
+
+impl LzmaReader {
+    /// Decodes a .lzma file into at most `limit` bytes.
+    pub fn new(input: &[u8], limit: usize) -> Result<LzmaReader, Error>
+        ensures ok { (v : List ℕ) → specs.lzma_file input.now limit ≡ Ok v → (r : _) × (result ≡ Ok r) × (r.out ≡ v) × (r.pos ≡ 0) }
+        ensures err { (e : _) → specs.lzma_file input.now limit ≡ Err e → result ≡ Err e }
+    {
+        match decode_lzma(input, limit) {
+            Ok(v) => Ok(LzmaReader { out: v, pos: 0 }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Copies the next bytes to the start of `buf`, as many as fit, and gives their number; 0 at the end.
+    pub fn read(&mut self, buf: &mut [u8]) -> usize
+        ensures {
+            (self.new.out ≡ self.old.out) × (result ≡ min (length buf.old) (length self.old.out - self.old.pos))
+            × (self.new.pos ≡ self.old.pos + result)
+            × (buf.new ≡ take result (drop self.old.pos self.old.out) ++ drop result buf.old)
+        }
+    {
+        let left = self.out.len() - self.pos;
+        let n = if buf.len() < left { buf.len() } else { left };
+        buf[..n].copy_from_slice(&self.out[self.pos..self.pos + n]);
+        self.pos += n;
+        n
+    }
+
+    /// How many bytes are still to be read.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ length self.now.out - self.now.pos }
+    {
+        self.out.len() - self.pos
+    }
+}
+
+/// A raw LZMA2 stream, decoded into memory and handed out in pieces, as `std::io::Read` does. Like `LzmaReader`, it
+/// decodes the whole stream first, at most `limit` bytes.
+#[derive(Drop)]
+pub struct Lzma2Reader {
+    out: Vec<u8>,
+    pos: usize,
+
+    ghost within: { pos ≤ length out },
+}
+
+impl Lzma2Reader {
+    /// Decodes a raw LZMA2 stream with dictionary size `dict` into at most `limit` bytes.
+    pub fn new(input: &[u8], dict: u32, limit: usize) -> Result<Lzma2Reader, Error>
+        ensures ok {
+            (v : List ℕ) → specs.bytes_of (specs.lzma2 input.now dict limit) ≡ Ok v
+              → (r : _) × (result ≡ Ok r) × (r.out ≡ v) × (r.pos ≡ 0)
+        }
+        ensures err { (e : _) → specs.bytes_of (specs.lzma2 input.now dict limit) ≡ Err e → result ≡ Err e }
+    {
+        match decode_lzma2(input, dict, limit) {
+            Ok(v) => Ok(Lzma2Reader { out: v, pos: 0 }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Copies the next bytes to the start of `buf`, as many as fit, and gives their number; 0 at the end.
+    pub fn read(&mut self, buf: &mut [u8]) -> usize
+        ensures {
+            (self.new.out ≡ self.old.out) × (result ≡ min (length buf.old) (length self.old.out - self.old.pos))
+            × (self.new.pos ≡ self.old.pos + result)
+            × (buf.new ≡ take result (drop self.old.pos self.old.out) ++ drop result buf.old)
+        }
+    {
+        let left = self.out.len() - self.pos;
+        let n = if buf.len() < left { buf.len() } else { left };
+        buf[..n].copy_from_slice(&self.out[self.pos..self.pos + n]);
+        self.pos += n;
+        n
+    }
+
+    /// How many bytes are still to be read.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ length self.now.out - self.now.pos }
+    {
+        self.out.len() - self.pos
+    }
+}
+
+/// A .xz file, decoded into memory and handed out in pieces, as `std::io::Read` does. Like `LzmaReader`, it decodes
+/// the whole file first, at most `limit` bytes.
+#[derive(Drop)]
+pub struct XzReader {
+    out: Vec<u8>,
+    pos: usize,
+
+    ghost within: { pos ≤ length out },
+}
+
+impl XzReader {
+    /// Decodes a .xz file into at most `limit` bytes.
+    pub fn new(input: &[u8], limit: usize) -> Result<XzReader, Error>
+        ensures { (r : _) → result ≡ Ok r → (length r.out ≤ limit) × (r.pos ≡ 0) }
+    {
+        match decode_xz(input, limit) {
+            Ok(v) => Ok(XzReader { out: v, pos: 0 }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Copies the next bytes to the start of `buf`, as many as fit, and gives their number; 0 at the end.
+    pub fn read(&mut self, buf: &mut [u8]) -> usize
+        ensures {
+            (self.new.out ≡ self.old.out) × (result ≡ min (length buf.old) (length self.old.out - self.old.pos))
+            × (self.new.pos ≡ self.old.pos + result)
+            × (buf.new ≡ take result (drop self.old.pos self.old.out) ++ drop result buf.old)
+        }
+    {
+        let left = self.out.len() - self.pos;
+        let n = if buf.len() < left { buf.len() } else { left };
+        buf[..n].copy_from_slice(&self.out[self.pos..self.pos + n]);
+        self.pos += n;
+        n
+    }
+
+    /// How many bytes are still to be read.
+    pub fn remaining(&self) -> usize
+        ensures { result ≡ length self.now.out - self.now.pos }
+    {
+        self.out.len() - self.pos
+    }
+}
