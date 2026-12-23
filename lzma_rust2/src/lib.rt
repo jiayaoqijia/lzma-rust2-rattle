@@ -74,31 +74,18 @@ pub fn decode_lzma(input: &[u8], limit: usize) -> Result<Vec<u8>, Error>
 pub fn decode_lzma2(input: &[u8], dict: u32, limit: usize) -> Result<Vec<u8>, Error>
     ensures { result ≡ specs.bytes_of (specs.lzma2 input.now dict limit) }
 {
-    let mut out: Vec<u8> = Vec::new();
-    out.resize(limit, 0);
-    match lzma2::lzma2(input, dict as u64, out.as_mut_slice()) {
-        Ok(r) => {
-            out.truncate(r.0);
-            Ok(out)
-        }
+    match lzma2::lzma2(input, dict as u64, limit) {
+        Ok((out, _)) => Ok(out),
         Err(e) => Err(e),
     }
 }
 
-/// Decodes a .xz file, one or more streams with their padding, into at most `limit` bytes. Each header, check,
-/// index and footer is read as the format defines it; how they join into a whole file is tested, not proved.
+/// Decodes a .xz file, one or more streams with their padding, into at most `limit` bytes.
 pub fn decode_xz(input: &[u8], limit: usize) -> Result<Vec<u8>, Error>
-    ensures { (v : List ℕ) → result ≡ Ok v → length v ≤ limit }
+    ensures { result ≡ specs.xz_file input.now limit }
+    ensures bound { (v : List ℕ) → result ≡ Ok v → length v ≤ limit }
 {
-    let mut out: Vec<u8> = Vec::new();
-    out.resize(limit, 0);
-    match xz::file(input, out.as_mut_slice()) {
-        Ok(n) => {
-            out.truncate(n);
-            Ok(out)
-        }
-        Err(e) => Err(e),
-    }
+    xz::file(input, limit)
 }
 
 /// A .lzma file, decoded into memory and handed out in pieces, as `std::io::Read` does.
@@ -209,7 +196,8 @@ pub struct XzReader {
 impl XzReader {
     /// Decodes a .xz file into at most `limit` bytes.
     pub fn new(input: &[u8], limit: usize) -> Result<XzReader, Error>
-        ensures { (r : _) → result ≡ Ok r → (length r.out ≤ limit) × (r.pos ≡ 0) }
+        ensures ok { (v : List ℕ) → specs.xz_file input.now limit ≡ Ok v → (r : _) × (result ≡ Ok r) × (r.out ≡ v) × (r.pos ≡ 0) }
+        ensures err { (e : _) → specs.xz_file input.now limit ≡ Err e → result ≡ Err e }
     {
         match decode_xz(input, limit) {
             Ok(v) => Ok(XzReader { out: v, pos: 0 }),

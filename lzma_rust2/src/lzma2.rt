@@ -188,14 +188,36 @@ pub fn needs(k: Hdr, np: bool) -> bool
     k.kind == 1 && (np || k.reset)
 }
 
-/// Decodes a raw LZMA2 stream with dictionary size `dict` into `out`. It gives the number of bytes out and of the
-/// input taken.
-pub fn lzma2(inp: &[u8], dict: u64, out: &mut [u8]) -> Result<(usize, usize), Error>
-    ensures { specs.got (specs.lzma2 inp.now dict (length out.old)) result out.new }
-    ensures place { (w : ℕ × ℕ) → result ≡ Ok w → (w.0 ≤ length out.old) × (w.1 ≤ length inp.now) }
+/// Makes `out` at least `need` bytes long and at most `limit`, keeping its bytes. It doubles the length where it can,
+/// so that growing to n bytes takes time in proportion to n.
+pub fn room(out: &mut Vec<u8>, need: usize, limit: usize)
+    requires { (need ≤ limit) × (length out.old ≤ limit) }
+    ensures size { (need ≤ length out.new) × (length out.new ≤ limit) }
+    ensures keeps { take (length out.old) out.new ≡ out.old }
+{
+    let n = out.len();
+    if n < need {
+        out.resize(target(n, need, limit), 0);
+    }
+}
+
+/// The length to grow a buffer of `n` bytes to: twice as long, but at least `need` and at most `limit`.
+pub fn target(n: usize, need: usize, limit: usize) -> usize
+    requires { (need ≤ limit) × (n ≤ limit) }
+    ensures { (need ≤ result) × (result ≤ limit) }
+{
+    if n > limit / 2 { limit } else if 2 * n > need { 2 * n } else { need }
+}
+
+/// Decodes a raw LZMA2 stream with dictionary size `dict` into at most `limit` bytes. It gives the bytes and the
+/// number of input bytes taken. The output grows as it is needed.
+pub fn lzma2(inp: &[u8], dict: u64, limit: usize) -> Result<(Vec<u8>, usize), Error>
+    ensures { result ≡ specs.lzma2 inp.now dict limit }
+    ensures place { (w : List ℕ × ℕ) → result ≡ Ok w → (length w.0 ≤ limit) × (w.1 ≤ length inp.now) }
 {
     let dmax = if dict < 4096 { 4096 } else { dict };
     let mut lz = Lzma::new(0, 0, 0);
+    let mut out: Vec<u8> = Vec::new();
     let mut at: usize = 0;
     let mut ws: usize = 0;
     let mut d: usize = 0;
@@ -207,13 +229,15 @@ pub fn lzma2(inp: &[u8], dict: u64, out: &mut [u8]) -> Result<(usize, usize), Er
             Err(e) => return Err(e),
         };
         if k.kind == 0 {
-            return Ok((d, at + 1));
+            out.truncate(d);
+            return Ok((out, at + 1));
         }
-        if out.len() < d + k.u {
+        if limit < d + k.u {
             return Err(Error::Limit);
         }
+        room(&mut out, d + k.u, limit);
         ws = window(k, ws, d);
-        d = match step(&mut lz, inp, k, out, ws, d, dmax) {
+        d = match step(&mut lz, inp, k, out.as_mut_slice(), ws, d, dmax) {
             Ok(n) => n,
             Err(e) => return Err(e),
         };

@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.lzma_rust2.crate.given use rc-impl-Rc-direct-given, rc-impl-Rc-rtree-given, rc-impl-Rc-tree-given, rc-impl-Rc-matched-given, lzma-copy_match-given, lzma-run-given, lzma2-lzma2-given, xz-varint-given, xz-dict_of-given, xz-index-given, xz-stream-given, xz-file-given
-from Rattle.lzma_rust2.specs use direct_go, rtree_go, small, tree_go, mlit, grow, run, Run, ran, lzma2, lz2, varint, vi_go, index, idx_end, idx_go
+from Rattle.lzma_rust2.specs use xblocks, xfile_go, xz_file, direct_go, rtree_go, small, tree_go, mlit, grow, run, Run, ran, lzma2, lz2, varint, vi_go, index, idx_end, idx_go
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌*◌,
@@ -79,11 +79,11 @@ lzma-run = record {
 abbrev pub lzma2-lzma2 {𝓁} : lzma2-lzma2-given {𝓁, _}
 lzma2-lzma2 = record {
   chunks = λ now.
-    (now.ws ≤ now.d) × (now.d ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old)
+    (now.ws ≤ now.d) × (now.d ≤ length now.out) × (length now.out ≤ now.limit)
     × (now.at ≤ length now.inp.now) × (now.dmax ≡ cond (ltb now.args.dict 4096) 4096 now.args.dict)
     × ((f : ℕ) × (length now.inp.now + 1 - now.at ≤ f)
-       × (lzma2 now.inp.now now.args.dict (length now.args.out.old)
-          ≡ lz2 now.inp.now now.dmax f now.at now.ws now.nr now.np now.lz (take now.d now.out.old) (length now.args.out.old)));
+       × (lzma2 now.inp.now now.args.dict now.limit
+          ≡ lz2 now.inp.now now.dmax f now.at now.ws now.nr now.np now.lz (take now.d now.out) now.limit));
   chunks-measure = λ now. length now.inp + 1 - now.at;
 }
 
@@ -113,14 +113,19 @@ xz-index = record {
 abbrev pub xz-stream {𝓁} : xz-stream-given {𝓁, _}
 xz-stream = record {
   blocks = λ now.
-    (now.args.i + 12 ≤ now.p) × (now.p ≤ length now.inp.now) × (now.d0 ≤ now.d) × (now.d ≤ length now.out.old)
-    × (length now.out.old ≡ length now.args.out.old) × (length now.ups ≡ length now.uns);
+    (now.args.i + 12 ≤ now.p) × (now.p ≤ length now.inp.now) × (length now.out ≤ now.limit)
+    × (length now.ups ≡ length now.uns)
+    × ((f : ℕ) × (length now.inp.now + 1 - now.p ≤ f)
+       × (xblocks now.inp.now now.t now.limit (length now.inp.now + 1) (now.args.i + 12) now.args.out [] []
+          ≡ xblocks now.inp.now now.t now.limit f now.p now.out now.ups now.uns));
   blocks-measure = λ now. length now.inp - now.p;
 }
 
 abbrev pub xz-file {𝓁} : xz-file-given {𝓁, _}
 xz-file = record {
   streams = λ now.
-    (now.i ≤ length now.inp.now) × (now.d ≤ length now.out.old) × (length now.out.old ≡ length now.args.out.old);
+    (now.i ≤ length now.inp.now) × (length now.out ≤ now.limit)
+    × ((f : ℕ) × (length now.inp.now + 1 - now.i ≤ f)
+       × (xz_file now.inp.now now.limit ≡ xfile_go now.inp.now now.limit f now.i now.out now.first));
   streams-measure = λ now. length now.inp - now.i;
 }

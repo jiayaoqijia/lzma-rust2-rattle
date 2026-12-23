@@ -47,16 +47,18 @@
 
 > [!IMPORTANT]
 > **Proved, for every input:** decoding ends, never panics or overflows, writes only into its output, and gives at
-> most the limit that it was given, also in memory. **Proved exactly, against the LZMA specification:** the range
+> most the limit that it was given. **Proved exactly, against the LZMA specification:** the range
 > decoder and the update of a probability; bit trees, reverse bit trees, direct bits and matched literals; the lengths,
 > the distances, the four repeat distances and the states; a match, as a copy one byte at a time; and the whole of a
 > `.lzma` file and of a raw LZMA2 stream, `decode_lzma` and `decode_lzma2`, with every chunk rule of LZMA2. **Proved
-> exactly, against the .xz file format:** the variable-length integers, the Stream Header and Footer, the Block Header
-> with its filter flags, the Index and its records, and the CRC-32, CRC-64 and SHA-256 checks. **Only tested, not
-> proved:** that `decode_xz` joins these into blocks, streams and a whole file, which 6,887 files compare with the
-> crate and the reference `xz`. **Missing:** the BCJ and delta filters, the encoders, multithreading, LZIP, and
-> reading from an `io::Read`: the readers decode the whole input first. **Limits:** the output, and the memory, is the
-> limit that you give, taken up front.
+> exactly, against the .xz file format:** the whole of a `.xz` file, `decode_xz`: its streams and their padding, the
+> Stream Header and Footer, the blocks with their headers, sizes, padding and CRC-32, CRC-64 or SHA-256 checks, the
+> Index against the blocks, and the variable-length integers. **Only tested, not proved:** that the definitions say
+> what the two documents mean, which 6,887 files compare with the crate and the reference `xz`. **Missing:** the BCJ
+> and delta filters, the encoders, multithreading, LZIP, and reading from an `io::Read`: the readers decode the whole
+> input first. **Limits:** the output is at most the limit that you give. LZMA2 and `.xz` grow their output as it is
+> needed, doubling it; a `.lzma` file takes its limit, or its stated size if smaller, up front. A `.xz` file can need
+> up to about twice the limit in memory for a moment, while the last block is joined to the output.
 
 `lzma-rust2` is a pure Rust port of LZMA, LZMA2 and XZ from XZ for Java. This port decodes `.lzma` files with a known
 or an unknown size, raw LZMA2 streams with any dictionary, and `.xz` files with one or more streams, stream padding,
@@ -80,10 +82,10 @@ let got = r.read(&mut piece);
 | It gives no more bytes than the limit, and no match reaches before the start of its window | **Proved** |
 | `decode_lzma` gives exactly the `.lzma` file that the specification defines, or its error | **Proved** |
 | `decode_lzma2` gives exactly the LZMA2 stream that the format defines, or its error | **Proved** |
-| Each piece of a `.xz` file, and each check, is read as the format says | **Proved**, piece by piece |
+| `decode_xz` gives exactly the `.xz` file that the format defines, or its error | **Proved** |
 | A byte below 128 is a whole integer, and a dictionary has at least 4 KiB | **Proved**, and offered to callers as lemmas |
-| `decode_xz` gives the file that the format defines, or an error | **Tested**, on 6,887 files against the crate and the reference `xz` |
-| From 1.1 times faster to 1.3 times slower than the crate on 1 MiB, 4.3 times slower on 4 KiB | **Measured**, on one machine |
+| The definitions agree with two other decoders | **Tested**, on 6,887 files against the crate and the reference `xz` |
+| From 1.1 to 1.35 times slower than the crate; time grows in proportion to the blocks, streams and chunks | **Measured**, on one machine |
 
 ## Features
 
@@ -195,7 +197,7 @@ name their parts: the LZMA specification of the LZMA SDK (`lzma-specification.tx
 |:--|:--|
 | `decode_lzma`, `LzmaReader::new` | Exactly `lzma_file`: the bytes of a `.lzma` file, or `Eof`, `Data`, `Unsupported` or `Limit`; a reader holds those bytes from place 0 exactly when the definition gives them, and else the definition's error |
 | `decode_lzma2`, `Lzma2Reader::new` | Exactly `lzma2`: the bytes of a raw LZMA2 stream, chunk by chunk, or its error, held by the reader in the same way |
-| `decode_xz`, `XzReader::new` | End for every input, never panic, and give at most `limit` bytes; a reader starts at place 0 |
+| `decode_xz`, `XzReader::new` | Exactly `xz_file`: the bytes of a `.xz` file, or its error, held by the reader in the same way |
 | `read`, `remaining` of each reader | Copy exactly the next bytes, `min` of the room and what is left, and move on by as many |
 | `rc::Rc::init`, `normalize`, `bit` | The start of a range decoder, a shift of a byte below 2 ^ 24, and one bit with the update of its probability |
 | `rc::Rc::tree`, `rtree`, `direct`, `matched` | Bit trees with the highest or the lowest bit first, direct bits, and a literal matched against a byte |
@@ -209,6 +211,8 @@ name their parts: the LZMA specification of the LZMA SDK (`lzma-specification.tx
 | `xz::bheader`, `dict_of` | The Block Header, its sizes and its one LZMA2 filter, and the dictionary of its properties (3.1, 5.3.1) |
 | `xz::check`, `crc32`, `crc64` | The check of a block: CRC-32, CRC-64 or SHA-256 of its bytes (3.4) |
 | `xz::record`, `index_end`, `index` | The Index: its records against the blocks, its padding and its CRC-32 (4) |
+| `xz::block`, `stream`, `file` | `xblock`, `xstream`, `xz_file`: a block with its sizes, padding and check (3), a stream of blocks, Index and footer (2.1), and streams with their padding (2.2) |
+| `lzma2::room`, `target` | The output grows to what a chunk needs, at most the limit, keeping its bytes |
 
 [`lzma_rust2/specs/Lemmas.antt`](lzma_rust2/specs/Lemmas.antt) proves, for callers, that a byte below 128 is a whole
 variable-length integer, `varint-byte`; that a dictionary has at least 4 KiB, `dict_of-least`; and that a check has at
@@ -216,9 +220,8 @@ most 32 bytes. The [example](example) uses the second.
 
 ### What is tested only
 
-That `xz::block`, `stream` and `file` join the proved pieces into a `.xz` file is left to the tests: their contracts
-say only that they end, stay in bounds and stay within the output. No definition of a whole `.xz` file is written and
-proved.
+That the definitions say what the LZMA specification and the .xz format mean. The tests compare them with the crate
+and the reference `xz`.
 
 ### What the proofs rest on
 
@@ -246,21 +249,27 @@ Lines, without comments and blank ones, of `lzma_rust2` alone:
 
 | Code | Contracts | Definitions of the formats and lemmas for callers | Invariants and proofs |
 |--:|--:|--:|--:|
-| 1,025 | 207 | 469 | 1,574 |
+| 1,028 | 217 | 527 | 1,935 |
 
 The range decoder and the symbols came quickly once each was a function of its own whose contract is one line of the
 definition. The work was in the joins. A run of symbols ends in one of five ways, so its definition gives the way with
 the state, and the proof of `raw` follows it case by case. LZMA2 needed a definition by fuel, one chunk at a time, with
 lemmas that move the output of a chunk into the whole. The `.xz` headers were written so that every byte is read
 through one function whose contract is the byte of the definition, and then the tactic proved most of them alone.
+For the whole `.xz` file, each block decodes into a buffer of its own and gives it back, so that the contracts of
+`block`, `stream` and `file` are equations, and the loops over blocks and streams follow definitions by fuel, a step
+lemma for each way out of a loop.
 
 ## Design
 
-The decoder takes the output buffer as its dictionary: a `.lzma` file or a raw LZMA2 stream is decoded straight into a
-buffer of `limit` bytes, which a match copies within, and which is cut to the bytes that came out. A match that
+The decoder takes the output buffer as its dictionary: a `.lzma` file is decoded straight into a buffer of `limit`
+bytes, or of its size if that is known and smaller, which a match copies within, and which is cut to the bytes that
+came out. LZMA2 grows its buffer before each chunk to what the chunk says it holds, doubling it where it can and never
+past `limit`, so a small file needs little memory whatever the limit. A match that
 overlaps itself copies `off` bytes at a time, which is the same as one at a time, and the proof says so. A chunk of
 LZMA2 that resets the dictionary starts a new window at its place, so no match reaches before it. A `.xz` file is
-decoded block by block into the same buffer, and the check of each block is taken over its bytes there.
+decoded block by block, each into a buffer of its own, whose check is taken there and which is then joined to the
+output.
 
 The readers decode the whole input when they are made and then hand it out in pieces. That is why they need a limit.
 
@@ -337,9 +346,9 @@ and the port has to give it too. Files left out, since decoders judge a damaged 
 filter that the port lacks passes when it is refused as `Unsupported`; there were 94.
 
 <details>
-<summary><b>19 planted bugs that the build refused with a false goal</b></summary>
+<summary><b>30 planted bugs that the build refused with a false goal</b></summary>
 
-Each bug went into a copy of the code, one at a time, and the trial of its function was run on it. Here are the 19
+Each bug went into a copy of the code, one at a time, and the trial of its function was run on it. Here are the 30
 that the build refused with an open goal of a contract, or with a proof that a value breaks:
 
 | Bug | What refused it |
@@ -354,23 +363,36 @@ that the build refused with an open goal of a contract, or with a proof that a v
 | `lzma::raw` takes a dictionary of at least 2 KiB, not 4 | The goal `got (raw …)` |
 | `lzma2::hdr` keeps 4 bits of the size out, not 5 | The goal `result ≡ hdr_of …` |
 | `lzma2::chunk` lets an LZMA chunk end with a code that isn't 0 | The goal `chunk_got (lchunk …)` |
+| `lzma2::room` may leave the buffer one byte short | The goal `need ≤ length out.new` |
+| `lzma2::target` can give one byte less than needed | The goal `need ≤ result` |
+| `lzma2::lzma2` says `Limit` a byte early | The proof of that goal, over the values shown |
 | `xz::varint` takes a 0 byte at the end of an integer of two bytes | The goal `result ≡ varint inp i` |
 | `xz::sheader` takes check type 11 for SHA-256, not 10 | The goal `result ≡ sheader inp i` |
 | `xz::footer` reads the Backward Size without its 1 | The goal `result ≡ footer …` |
 | `xz::bheader` reads the flag of the Uncompressed Size from bit 6 | The goal `result ≡ bheader inp i` |
 | `xz::index_end` pads 4 bytes where it needs none | The goal `result ≡ idx_end …` |
 | `xz::check` compares a CRC-64 with the CRC-32 of the bytes | The goal `result ≡ check_ok …` |
-| `xz::file` counts one byte more | The goal `result ≡ Ok n → n ≤ length out` |
+| `xz::block` takes an Uncompressed Size one more than its data | The goal `result ≡ xblock …` |
+| `xz::block` takes a Compressed Size larger than its data | The goal `result ≡ xblock …` |
+| `xz::block` reads the check before the Block Padding | The goal `result ≡ xblock …` |
+| `xz::block` counts the padding in the Unpadded Size | The goal `result ≡ xblock …` |
+| `xz::stream` refuses a stream with no blocks | The goal `result ≡ xstream …` |
+| `xz::file` refuses a file of 32 bytes, one empty stream | The goal `result ≡ xz_file …` |
+| `decode_xz` always gives an error | The goal `result ≡ xz_file …` |
+| `decode_lzma2` always gives an error | The goal `result ≡ bytes_of (lzma2 …)` |
 | `XzReader::read` moves on one byte too far | The invariant `pos ≤ length out` |
 | `Lzma2Reader::new` always gives an error | The goal that the reader holds the definition's bytes when it gives them |
 
-Two harmless changes were accepted, as they should be: `<=` for `<` in the size of `decode_lzma`'s output, and in
-`XzReader::read`, which give the same result. Six bugs were refused only because a hand-written proof no longer fit the
+Four harmless changes were accepted, as they should be: `<=` for `<` in the size of `decode_lzma`'s output and in
+`XzReader::read`, `n >= limit / 2 + 1` for `n > limit / 2` in `target`, and Block Padding counted without the Block
+Header, whose size is a multiple of 4. Thirteen bugs were refused only because a hand-written proof no longer fit the
 code, and aren't counted: one in `Rc::bit`, two in `Rc::normalize`, one in `Rc::matched`, one that made `Rc::init`
-always give an error, and one that made `LzmaReader::new` always give one; a seventh, an `Rc::init` that always gives `Eof`, was refused with an open goal but also broke the
-name of a fact in a hand-written proof, so it isn't counted either. An `XzReader::new` that always gives an error was accepted:
-its contract says only what an answer of `decode_xz` holds, as that of `decode_xz` does. The logs of the counted bugs
-have no `has no field`.
+always give an error, one that made `LzmaReader::new` always give one and one that made `XzReader::new` do so; in
+`lzma2::lzma2`, a byte too many at the end; in `xz::stream`, a block that may fill the whole limit, an Index checked
+against a byte more of each block, and a byte of 1 taken for the start of the Index; and in `xz::file`, Stream
+Padding at the start, and an error always. A fourteenth, an `Rc::init` that always gives `Eof`, was refused with an
+open goal but also broke the name of a fact in a hand-written proof, so it isn't counted either. The logs of the
+counted bugs have no `has no field`.
 
 </details>
 
@@ -384,20 +406,37 @@ of nine, of the three taken in turn on a machine that other jobs were using.
 
 | File | Port | Rust | Rust, AVX2 | Port against the faster Rust |
 |:--|--:|--:|--:|:--|
-| text, `.xz` level 6 | 16,759 | 14,843 | 14,682 | 1.14× slower |
-| text, `.xz` level 9e | 16,748 | 14,798 | 14,941 | 1.13× slower |
-| mixed data, `.xz` level 6 | 43,371 | 32,819 | 32,653 | 1.33× slower |
-| binary, `.xz` level 1 | 37,296 | 34,457 | 34,905 | 1.08× slower |
-| random bytes, `.xz` level 0 | 3,071 | 3,532 | 3,514 | 1.14× faster |
-| text of 4 KiB, `.xz` level 6 | 280 | 65.7 | 66.9 | 4.3× slower |
-| text, `.lzma` level 6 | 13,994 | 12,850 | 13,123 | 1.09× slower |
+| text, `.xz` level 6 | 17,595 | 14,472 | 14,631 | 1.22× slower |
+| text, `.xz` level 9e | 17,586 | 14,704 | 14,912 | 1.20× slower |
+| mixed data, `.xz` level 6 | 43,704 | 32,438 | 32,793 | 1.35× slower |
+| binary, `.xz` level 1 | 37,911 | 33,629 | 34,140 | 1.13× slower |
+| random bytes, `.xz` level 0 | 4,019 | 3,512 | 3,475 | 1.16× slower |
+| text of 4 KiB, `.xz` level 6 | 84.0 | 64.8 | 64.9 | 1.30× slower |
+| text, `.lzma` level 6 | 14,067 | 12,577 | 12,766 | 1.12× slower |
 
-The port is slower than the crate on compressed data, by 1.1 to 1.3 times. Its range decoder and its symbols are
-written as small functions with one contract each, and nothing was done yet to make them fast; where the time goes
-has not been measured. On the file of 4 KiB most of the time is spent zeroing the output of 4 MiB, the limit that the
-benchmark gives, before decoding: a smaller limit makes it faster. Random bytes are stored as chunks of bytes as they
-are, which both copy. Under load the figures vary by up to 50% from run to run. Run it on your machine with the
-commands of the [quickstart](#quickstart).
+The port is slower than the crate on every file, by 1.1 to 1.35 times. Its range decoder and its symbols are written
+as small functions with one contract each, and nothing was done yet to make them fast; where the time goes has not been
+measured. The output now grows as it is needed instead of being zeroed up to the limit first, which made the file of
+4 KiB 3.3 times faster than before (280 µs), and a `.xz` block is decoded into a buffer of its own and then copied to
+the output, which costs a copy of the bytes. Under load the figures vary by up to 50% from run to run. Run it on your
+machine with the commands of the [quickstart](#quickstart).
+
+### Growth
+
+Inputs that a stranger could send, made of the same small piece n, 2n and 4n times, built by hand by
+`bench/rust -- --make`: a stream of tiny blocks of one byte each, which gives an Index of as many records; streams of
+one such block each; and one block of LZMA2 chunks of one byte each, the smallest that LZMA2 allows, since a chunk
+can't be empty. Microseconds, best of five runs, as above.
+
+| Input | n | 2n | 4n | Ratio for each doubling | Rust, 4n |
+|:--|--:|--:|--:|:--|--:|
+| Blocks, and Index records, n = 1,000 | 3,613 | 7,154 | 14,376 | 1.98, 2.01 | 10,154 |
+| Streams, n = 1,000 | 8,438 | 16,896 | 33,403 | 2.00, 1.98 | 11,631 |
+| LZMA2 chunks, n = 10,000 | 152 | 291 | 585 | 1.92, 2.01 | 6,522 |
+
+Each grows in proportion to its input. A stream costs the port about 8 µs against the crate's 3: each of its five
+CRC-32 calls and its new buffers cost more here, and this was not made faster. Many small chunks are faster here than
+in the crate.
 
 ## FAQ
 
@@ -405,7 +444,9 @@ commands of the [quickstart](#quickstart).
 end, a chunk of LZMA2 that doesn't use up its bytes, a variable-length integer that ends in a 0 byte, a Block Header
 whose sizes don't match the block, and an Index that doesn't match the blocks are all refused.
 
-**Can a file make it use much memory?** It allocates its limit, once, and writes only there. The probabilities of
+**Can a file make it use much memory?** No more than the limit for the output, which LZMA2 and `.xz` grow as it is
+needed and a `.lzma` file takes at once; a `.xz` file needs up to about twice it while a block is joined to the
+output. The probabilities of
 the LZMA decoder take at most 28 KiB, and the `.xz` decoder keeps two numbers for each block for the Index.
 
 **Is there another XZ decoder in Rattle?** [rattle-gz](https://github.com/babang1da/rattle-gz) has an XZ tool. This
