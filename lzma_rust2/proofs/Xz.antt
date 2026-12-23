@@ -1,0 +1,98 @@
+-- Copyright 2026 The lzma-rust2-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The Blocks of a Stream and the Streams of a file, a step at a time.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌, inl, inr, ◌⊎◌, take, drop, refl, Result, Ok, Err
+from std.Path use ap, sym, ◌∙◌
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?
+from native.List use get_elem?-eq-get_or
+from Rattle.lzma_rust2.types use Error, Eof, Data
+from Rattle.lzma_rust2.specs use at, zeros, xblock, xblocks, xstream, xstream_end, xfile_go, sheader, index, footer
+from Rattle.lzma_rust2.crate.proofs.Lz2 use fuel-eq
+
+pub blocks-err : (inp : List ℕ) (t lim f p : ℕ) (o ups uns : List ℕ) (e : Error)
+  → 1 ≤ f → (ltb p (length inp) && not (eqb (at inp p) 0)) ≡ true → xblock inp p t (lim - length o) ≡ Err e
+  → xblocks inp t lim f p o ups uns ≡ Err e
+blocks-err inp t lim zero p o ups uns e l T B = absurd omega
+blocks-err inp t lim (suc f) p o ups uns e l T B = rw (T, B) refl
+
+pub blocks-ok : (inp : List ℕ) (t lim f p : ℕ) (o ups uns : List ℕ) (w : List ℕ × ℕ × ℕ)
+  → 1 ≤ f → (ltb p (length inp) && not (eqb (at inp p) 0)) ≡ true → xblock inp p t (lim - length o) ≡ Ok w
+  → xblocks inp t lim f p o ups uns ≡ xblocks inp t lim (f - 1) w.1 (o ++ w.0) (ups ++ [ w.2 ]) (uns ++ [ length w.0 ])
+blocks-ok inp t lim zero p o ups uns w l T B = absurd omega
+blocks-ok inp t lim (suc f) p o ups uns w l T B = rw (T, B, fuel-eq f) refl
+
+pub blocks-done : (inp : List ℕ) (t lim f p : ℕ) (o ups uns : List ℕ)
+  → 1 ≤ f → (ltb p (length inp) && not (eqb (at inp p) 0)) ≡ false
+  → xblocks inp t lim f p o ups uns ≡ Ok (o, p, ups, uns)
+blocks-done inp t lim zero p o ups uns l T = absurd omega
+blocks-done inp t lim (suc f) p o ups uns l T = rw T refl
+
+pub file-pad-err : (inp : List ℕ) (lim f i : ℕ) (o : List ℕ) (first : Bool)
+  → 1 ≤ f → ltb i (length inp) ≡ true → (not first && eqb (at inp i) 0) ≡ true
+  → (ltb (length inp) (i + 4) || not (zeros inp i (i + 4))) ≡ true
+  → xfile_go inp lim f i o first ≡ Err Data
+file-pad-err inp lim zero i o first l L P Z = absurd omega
+file-pad-err inp lim (suc f) i o first l L P Z = rw (L, P, Z) refl
+
+pub file-pad-ok : (inp : List ℕ) (lim f i : ℕ) (o : List ℕ) (first : Bool)
+  → 1 ≤ f → ltb i (length inp) ≡ true → (not first && eqb (at inp i) 0) ≡ true
+  → (ltb (length inp) (i + 4) || not (zeros inp i (i + 4))) ≡ false
+  → xfile_go inp lim f i o first ≡ xfile_go inp lim (f - 1) (i + 4) o first
+file-pad-ok inp lim zero i o first l L P Z = absurd omega
+file-pad-ok inp lim (suc f) i o first l L P Z = rw (L, P, Z, fuel-eq f) refl
+
+pub file-stream-err : (inp : List ℕ) (lim f i : ℕ) (o : List ℕ) (first : Bool) (e : Error)
+  → 1 ≤ f → ltb i (length inp) ≡ true → (not first && eqb (at inp i) 0) ≡ false
+  → xstream inp i o lim ≡ Err e → xfile_go inp lim f i o first ≡ Err e
+file-stream-err inp lim zero i o first e l L P S = absurd omega
+file-stream-err inp lim (suc f) i o first e l L P S = rw (L, P, S) refl
+
+pub file-stream-ok : (inp : List ℕ) (lim f i : ℕ) (o : List ℕ) (first : Bool) (s : List ℕ × ℕ)
+  → 1 ≤ f → ltb i (length inp) ≡ true → (not first && eqb (at inp i) 0) ≡ false
+  → xstream inp i o lim ≡ Ok s → xfile_go inp lim f i o first ≡ xfile_go inp lim (f - 1) s.1 s.0 false
+file-stream-ok inp lim zero i o first s l L P S = absurd omega
+file-stream-ok inp lim (suc f) i o first s l L P S = rw (L, P, S, fuel-eq f) refl
+
+pub file-done : (inp : List ℕ) (lim f i : ℕ) (o : List ℕ) (first : Bool)
+  → 1 ≤ f → ltb i (length inp) ≡ false → xfile_go inp lim f i o first ≡ cond first (Err Eof) (Ok o)
+file-done inp lim zero i o first l L = absurd omega
+file-done inp lim (suc f) i o first l L = rw L refl
+
+pub at-of-elem : (inp : List ℕ) (i v : ℕ) → get_elem? inp i ≡ Some v → i < length inp → at inp i ≡ v
+at-of-elem inp i v E l = cc (sym (get_elem?-eq-get_or inp 0 l) ∙ E)
+
+pub stream-of : (inp : List ℕ) (i : ℕ) (o : List ℕ) (lim t : ℕ) → sheader inp i ≡ Ok t
+  → xstream inp i o lim ≡ xstream_end inp t (xblocks inp t lim (length inp + 1) (i + 12) o [] [])
+stream-of inp i o lim t S = rw S refl
+
+pub stream-after : (inp : List ℕ) (i lim t f p : ℕ) (o0 o ups uns : List ℕ)
+  → sheader inp i ≡ Ok t → 1 ≤ f
+  → xblocks inp t lim (length inp + 1) (i + 12) o0 [] [] ≡ xblocks inp t lim f p o ups uns
+  → (ltb p (length inp) && not (eqb (at inp p) 0)) ≡ false
+  → xstream inp i o0 lim ≡ xstream_end inp t (Ok (o, p, ups, uns))
+stream-after inp i lim t f p o0 o ups uns S l E T =
+    stream-of inp i o0 lim t S ∙ ap (λ r. xstream_end inp t r) (E ∙ blocks-done inp t lim f p o ups uns l T)
+
+pub end-eof : (inp : List ℕ) (t p : ℕ) (o ups uns : List ℕ)
+  → leb (length inp) p ≡ true → xstream_end inp t (Ok (o, p, ups, uns)) ≡ Err Eof
+end-eof inp t p o ups uns L = rw L refl
+
+pub end-index-err : (inp : List ℕ) (t p : ℕ) (o ups uns : List ℕ) (e : Error)
+  → leb (length inp) p ≡ false → index inp p ups uns ≡ Err e → xstream_end inp t (Ok (o, p, ups, uns)) ≡ Err e
+end-index-err inp t p o ups uns e L X = rw (L, X) refl
+
+pub end-footer-err : (inp : List ℕ) (t p q : ℕ) (o ups uns : List ℕ) (e : Error)
+  → leb (length inp) p ≡ false → index inp p ups uns ≡ Ok q → footer inp q t (q - p) ≡ Err e
+  → xstream_end inp t (Ok (o, p, ups, uns)) ≡ Err e
+end-footer-err inp t p q o ups uns e L X F = rw (L, X, F) refl
+
+pub end-ok : (inp : List ℕ) (t p q r : ℕ) (o ups uns : List ℕ)
+  → leb (length inp) p ≡ false → index inp p ups uns ≡ Ok q → footer inp q t (q - p) ≡ Ok r
+  → xstream_end inp t (Ok (o, p, ups, uns)) ≡ Ok (o, r)
+end-ok inp t p q r o ups uns L X F = rw (L, X, F) refl

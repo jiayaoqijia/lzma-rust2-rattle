@@ -658,3 +658,87 @@ index inp p ups uns =
     | Err e ↦ Err e
     | Ok c ↦ cond (not (eqb c.0 (length ups))) (Err Data) (idx_end inp p (idx_go inp c.1 ups uns))
     ]
+
+-- ---- A whole .xz file (sections 2, 3 and 4)
+
+-- The end of a Block whose data `v` ends at place `q`, with `pad` bytes of Block Padding and the check after them
+-- (section 3.3 and 3.4). `u` is its Unpadded Size.
+abbrev pub xblock_end : List ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ → Result (List ℕ × ℕ × ℕ) Error
+xblock_end inp t v q pad u =
+    cond (ltb (length inp) (q + pad + check_size t)) (Err Eof)
+      (cond (not (zeros inp q (q + pad))) (Err Data)
+        (cond (not (check_ok t v inp (q + pad))) (Err Check)
+          (Ok (v, q + pad + check_size t, u))))
+
+-- A Block at place `p` after its header `b`, with `r` what its LZMA2 data decoded to: the data and its size must be
+-- those the header gives, if it gives them (section 3.1.3).
+abbrev pub xblock_body : List ℕ → ℕ → ℕ → Blk → Result (List ℕ × ℕ) Error → Result (List ℕ × ℕ × ℕ) Error
+xblock_body inp p t b (Err e) = Err e
+xblock_body inp p t b (Ok r) =
+    cond (b.has_u && not (eqb (length r.0) b.usz)) (Err Data)
+      (cond (b.has_c && not (eqb r.1 b.csz)) (Err Data)
+        (xblock_end inp t r.0 (p + b.hsize + r.1) ((4 - (b.hsize + r.1) % 4) % 4) (b.hsize + r.1 + check_size t)))
+
+-- A Block at place `p` of a Stream with check type `t` (section 3), into at most `room` bytes: the Block Header, the
+-- LZMA2 data, the Block Padding and the check. It gives the data, the place after the Block and its Unpadded Size.
+abbrev pub xblock : List ℕ → ℕ → ℕ → ℕ → Result (List ℕ × ℕ × ℕ) Error
+xblock inp p t room =
+    elim (bheader inp p) [
+    | Err e ↦ Err e
+    | Ok b ↦ xblock_body inp p t b (lzma2 (drop (p + b.hsize) inp) b.dict room)
+    ]
+
+-- The Blocks of a Stream with check type `t` from place `p`, up to the Index, whose first byte is 0 (section 4.1).
+-- `o` is the data so far, at most `lim` bytes, and `ups` and `uns` the Unpadded and Uncompressed Sizes of the Blocks
+-- so far. It gives them all, with the place of the Index.
+abbrev pub xblocks : List ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ → List ℕ
+    → Result (List ℕ × ℕ × List ℕ × List ℕ) Error
+xblocks inp t lim zero p o ups uns = Err Eof
+xblocks inp t lim (suc f) p o ups uns =
+    cond (ltb p (length inp) && not (eqb (at inp p) 0))
+      (elim (xblock inp p t (lim - length o)) [
+       | Err e ↦ Err e
+       | Ok w ↦ xblocks inp t lim f w.1 (o ++ w.0) (ups ++ [ w.2 ]) (uns ++ [ length w.0 ])
+       ])
+      (Ok (o, p, ups, uns))
+
+-- After the Blocks of a Stream: the Index, against their sizes, and the Stream Footer.
+abbrev pub xstream_end : List ℕ → ℕ → Result (List ℕ × ℕ × List ℕ × List ℕ) Error → Result (List ℕ × ℕ) Error
+xstream_end inp t (Err e) = Err e
+xstream_end inp t (Ok s) =
+    cond (leb (length inp) s.1) (Err Eof)
+      (elim (index inp s.1 s.2 s.3) [
+       | Err e ↦ Err e
+       | Ok q ↦ elim (footer inp q t (q - s.1)) [
+                | Err e ↦ Err e
+                | Ok e ↦ Ok (s.0, e)
+                ]
+       ])
+
+-- A Stream at place `i` after the data `o` (section 2.1): the Stream Header, the Blocks, the Index and the Stream
+-- Footer, the data at most `lim` bytes in all. It gives the data and the place after the Stream.
+abbrev pub xstream : List ℕ → ℕ → List ℕ → ℕ → Result (List ℕ × ℕ) Error
+xstream inp i o lim =
+    elim (sheader inp i) [
+    | Err e ↦ Err e
+    | Ok t ↦ xstream_end inp t (xblocks inp t lim (length inp + 1) (i + 12) o [] [])
+    ]
+
+-- The Streams from place `i`, after the data `o`, and Stream Padding between and after them: 4 zero bytes at a time,
+-- where a Stream could start (section 2.2). `first` says no Stream has come yet.
+abbrev pub xfile_go : List ℕ → ℕ → ℕ → ℕ → List ℕ → Bool → Result (List ℕ) Error
+xfile_go inp lim zero i o first = Err Eof
+xfile_go inp lim (suc f) i o first =
+    cond (ltb i (length inp))
+      (cond (not first && eqb (at inp i) 0)
+        (cond (ltb (length inp) (i + 4) || not (zeros inp i (i + 4))) (Err Data) (xfile_go inp lim f (i + 4) o first))
+        (elim (xstream inp i o lim) [
+         | Err e ↦ Err e
+         | Ok s ↦ xfile_go inp lim f s.1 s.0 false
+         ]))
+      (cond first (Err Eof) (Ok o))
+
+-- A whole .xz file (section 2): one or more Streams with their Stream Padding, into at most `lim` bytes. Only the
+-- LZMA2 filter alone is supported, as `bheader` says.
+abbrev pub xz_file : List ℕ → ℕ → Result (List ℕ) Error
+xz_file inp lim = xfile_go inp lim (length inp + 1) 0 [] true

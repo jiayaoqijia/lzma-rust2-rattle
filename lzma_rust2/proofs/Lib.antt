@@ -13,6 +13,7 @@ pub mod Copy
 pub mod Match
 pub mod Run
 pub mod Lz2
+pub mod Xz
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -25,7 +26,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.lzma_rust2.specs use Coder, at, norm, bit, bit_at, bound, small, rtree_go, tree_go, mlit
 from Rattle.lzma_rust2.crate.proofs.Run use fin-of-ok, fin-ok-y, run-lit, run-match, run-far, run-long, run-cut, run-mark, run-done, take-set, take-grow, prev-fact, mb-fact
 from native.Bool use ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff
-from native.List use drop-take, take-take, get_or-eq_default
+from native.List use drop-take, take-take, get_or-eq_default, take_of_length-le, take_left, take-length
 from Rattle.lzma_rust2.specs use Hdr, one, next_at, next_np, chunk_got, lchunk, renew, hdr_of, lz2, lzma2
 from Rattle.lzma_rust2.specs use vi_go, idx_one, idx_go, idx_end, index
 from native.Nat use pow-add
@@ -34,14 +35,22 @@ from std.List use append_assoc
 from Rattle.lzma_rust2.types use Error, Eof, Data, Limit
 from Rattle.lzma_rust2.specs use fin, got, le_n, be32, rc_init
 from Rattle.lzma_rust2.specs use Coder, Lz, Sym, ok, marked, far, long, cut, run, ran, symbol, prev_of, mb_of, grow
-from RattleGenerated.Prelude use take, drop
+from RattleGenerated.Prelude use take, drop, min
 from Rattle.lzma_rust2.crate.proofs.Steps use mlit-same, mlit-differ, elem-or, quad, norm-keep, norm-read, norm-past, bit-zero, bit-one, small-set
+from Rattle.lzma_rust2.crate.proofs.Xz use blocks-err, blocks-ok, blocks-done, file-pad-err, file-pad-ok, file-stream-err, file-stream-ok, file-done, at-of-elem,
+    stream-of, stream-after, end-eof, end-index-err, end-footer-err, end-ok
+from Rattle.lzma_rust2.specs use sheader, index, footer
+from Rattle.lzma_rust2.specs use at, zeros, xblock, xblocks, xstream, xstream_end, xfile_go, xz_file
 from Rattle.lzma_rust2.crate.needs use
-    impl-LzmaReader-new-returns-clause-ok-goal,
+    xz-file-returns-then-not-zeros-goal, xz-file-returns-in-Err-goal, xz-file-streams-preserved-goal,
+    xz-file-returns-then-first-goal, xz-file-returns-goal,
+    xz-stream-blocks-init-goal, xz-stream-returns-in-Err-2-goal, xz-stream-blocks-preserved-goal,
+    xz-stream-returns-then-p-len-goal, xz-stream-returns-in-Err-3-goal, xz-stream-returns-in-Err-4-goal, xz-stream-returns-goal,
+    impl-LzmaReader-new-returns-clause-ok-goal, impl-XzReader-new-returns-clause-ok-goal,
     xz-dict_of-overflow_mul-v-goal, xz-dict_of-returns-clause-below-goal, xz-varint-loop-n-preserved-goal,
     xz-index-returns-in-Err-2-goal, xz-index-loop-k-preserved-goal, xz-index-returns-goal,
     lzma2-byte-returns-goal, lzma2-put-returns-goal, lzma2-step-returns-then-kind-eq1-goal, lzma2-step-returns-goal,
-    lzma2-lzma2-returns-in-Err-goal, lzma2-lzma2-returns-then-kind-eq0-goal, lzma2-lzma2-returns-then-len-d-goal,
+    lzma2-lzma2-returns-in-Err-goal, lzma2-lzma2-returns-then-kind-eq0-goal, lzma2-lzma2-returns-then-limit-d-goal, lzma2-room-returns-clause-keeps-goal,
     lzma2-lzma2-returns-in-Err-2-goal, lzma2-lzma2-chunks-preserved-goal,
     rc-impl-Rc-normalize-returns-goal, rc-impl-Rc-bit-overflow_mul-b-goal, rc-impl-Rc-bit-overflow_sub-ps-goal,
     rc-impl-Rc-bit-overflow_sub-range-goal, rc-impl-Rc-bit-returns-goal, rc-impl-Rc-bit-returns-clause-coder-goal,
@@ -927,9 +936,8 @@ lzma2-lzma2-returns-in-Err known =
     let h : List ℕ = take C.d C.out in
     let e : Error = known.in-Err.field-0 in
     let HE : hdr_of inp C.at C.nr C.np ≡ Err e = sym known.hdr.ensures.value ∙ known.in-Err.is in
-    let E = I.5.2 ∙ lz2-err inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) e (omega (I.3, I.5.1)) HE in
-    let r : Result (ℕ × ℕ) Error = Err e in
-    subst (λ x. got x r known.args.out.new) (sym E) refl
+    let E = I.5.2 ∙ lz2-err inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h known.args.limit e (omega (I.3, I.5.1)) HE in
+    sym E
 
 pub lzma2-lzma2-returns-then-kind-eq0 {𝓁} : lzma2-lzma2-returns-then-kind-eq0-goal {𝓁}
 lzma2-lzma2-returns-then-kind-eq0 known =
@@ -941,12 +949,27 @@ lzma2-lzma2-returns-then-kind-eq0 known =
     let pk : Hdr → ℕ = λ x. x.kind in
     let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
     let k0 : k.kind ≡ 0 = ap pk known.fields_of-k.is ∙ known.if-kind-eq0.is in
-    let E = I.5.2 ∙ lz2-end inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) k (omega (I.3, I.5.1)) HE k0 in
-    let r : Result (ℕ × ℕ) Error = Ok (C.d, C.at + 1) in
-    subst (λ x. got x r known.args.out.new) (sym E) (ap (λ o. take C.d o) known.end-out, refl)
+    let E = I.5.2 ∙ lz2-end inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h known.args.limit k (omega (I.3, I.5.1)) HE k0 in
+    let T : known.borrow-truncate.new ≡ h = known.truncate.ensures.keeps in
+    let R : Result (List ℕ × ℕ) Error = Ok (known.borrow-truncate.new, C.at + 1) in
+    let RE : R ≡ Ok (h, C.at + 1) = ap (λ o. Ok (o, C.at + 1)) T in
+    RE ∙ sym E
 
-pub lzma2-lzma2-returns-then-len-d {𝓁} : lzma2-lzma2-returns-then-len-d-goal {𝓁}
-lzma2-lzma2-returns-then-len-d known =
+pub lzma2-room-returns-clause-keeps {𝓁} : lzma2-room-returns-clause-keeps-goal {𝓁}
+lzma2-room-returns-clause-keeps known =
+    let o : List ℕ = known.args.out.old in
+    elim known.if-n-need.branch [
+    | inl way ↦
+        let A = way.resize.ensures.value in
+        let m : ℕ = way.target-2.result in
+        let L : length o ≤ m = omega (way.target-2.ensures.value, way.if-n-need.is, known.len-n.ensures.value) in
+        let N : known.args.out.new ≡ take m o ++ A.0 = A.2 in
+        rw (N, take_of_length-le o L) (take_left o A.0)
+    | inr way ↦ rw way.end-out (take-length o)
+    ]
+
+pub lzma2-lzma2-returns-then-limit-d {𝓁} : lzma2-lzma2-returns-then-limit-d-goal {𝓁}
+lzma2-lzma2-returns-then-limit-d known =
     let C = known.chunks in
     let I = C.invariant in
     let inp : List ℕ = known.args.inp.now in
@@ -958,10 +981,15 @@ lzma2-lzma2-returns-then-len-d known =
     let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
     let k0 : k.kind ≢ 0 = λ q. known.if-kind-eq0.is (sym (ap pk F.is) ∙ q) in
     let lh : length h ≡ C.d = grind (lengths, I.1) in
-    let lt : length known.args.out.old < length h + k.u = omega (lh, I.2, ap pu F.is, known.if-len-d.is, known.len.ensures.value) in
-    let E = I.5.2 ∙ lz2-limit inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) k (omega (I.3, I.5.1)) HE k0 lt in
-    let r : Result (ℕ × ℕ) Error = Err Limit in
-    subst (λ x. got x r known.args.out.new) (sym E) refl
+    let lt : known.args.limit < length h + k.u = omega (lh, ap pu F.is, known.if-limit-d.is) in
+    let E = I.5.2 ∙ lz2-limit inp known.if-dict-lt4096.dmax I.5.0 C.at C.ws C.nr C.np C.lz h known.args.limit k (omega (I.3, I.5.1)) HE k0 lt in
+    sym E
+
+-- What a buffer that only grew holds below a place `d` that it held before.
+grown-prefix : (d : ℕ) (o r s : List ℕ) → d ≤ length o → take (length o) r ≡ o → s ≡ r → take d s ≡ take d o
+grown-prefix d o r s le K S =
+    let M : min d (length o) ≡ d = grind in
+    rw S (sym (ap (λ n. take n r) M) ∙ sym (take-take d (length o) r) ∙ ap (λ x. take d x) K)
 
 pub lzma2-lzma2-returns-in-Err-2 {𝓁} : lzma2-lzma2-returns-in-Err-2-goal {𝓁}
 lzma2-lzma2-returns-in-Err-2 known =
@@ -970,6 +998,9 @@ lzma2-lzma2-returns-in-Err-2 known =
     let inp : List ℕ = known.args.inp.now in
     let dm : ℕ = known.if-dict-lt4096.dmax in
     let h : List ℕ = take C.d C.out in
+    let S0 : List ℕ = known.as_mut_slice.result.old in
+    let HS : take C.d S0 ≡ h =
+        grown-prefix C.d C.out known.borrow-room.new S0 I.1 known.room.ensures.keeps known.as_mut_slice.ensures.before in
     let k : Hdr = known.in-Ok.field-0 in
     let F = known.fields_of-k in
     let pk : Hdr → ℕ = λ x. x.kind in
@@ -977,18 +1008,21 @@ lzma2-lzma2-returns-in-Err-2 known =
     let HE : hdr_of inp C.at C.nr C.np ≡ Ok k = sym known.hdr.ensures.value ∙ known.in-Ok.is in
     let k0 : k.kind ≢ 0 = λ q. known.if-kind-eq0.is (sym (ap pk F.is) ∙ q) in
     let lh : length h ≡ C.d = grind (lengths, I.1) in
-    let le : length h + k.u ≤ length known.args.out.old = omega (lh, I.2, ap pu F.is, known.if-len-d.is, known.len.ensures.value) in
+    let le : length h + k.u ≤ known.args.limit = omega (lh, ap pu F.is, known.if-limit-d.is) in
     let e : Error = known.in-Err-step.field-0 in
+    let z2 : Lz = known.borrow-step.new in
+    let o2 : List ℕ = known.borrow.new in
     let W : known.window-ws.result ≡ cond k.reset (length h) C.ws = known.window-ws.ensures.value ∙ ap (λ w. cond k.reset w C.ws) (sym lh) in
     let r2 : Result ℕ Error = Err e in
-    let SV : chunk_got (one inp dm k known.window-ws.result C.lz h) r2 known.borrow-step.new known.borrow-step-2.new =
-        subst (λ x. chunk_got (one inp dm k known.window-ws.result C.lz h) x known.borrow-step.new known.borrow-step-2.new)
+    let SV0 : chunk_got (one inp dm k known.window-ws.result C.lz (take C.d S0)) r2 z2 o2 =
+        subst (λ x. chunk_got (one inp dm k known.window-ws.result C.lz (take C.d S0)) x z2 o2)
           known.in-Err-step.is known.step.ensures.value in
+    let SV : chunk_got (one inp dm k known.window-ws.result C.lz h) r2 z2 o2 =
+        subst (λ y. chunk_got (one inp dm k known.window-ws.result C.lz y) r2 z2 o2) HS SV0 in
     let OE : one inp dm k (cond k.reset (length h) C.ws) C.lz h ≡ Err e =
-        ap (λ w. one inp dm k w C.lz h) (sym W) ∙ cg-err (one inp dm k known.window-ws.result C.lz h) e known.borrow-step.new known.borrow-step-2.new SV in
-    let E = I.5.2 ∙ lz2-one-err inp dm I.5.0 C.at C.ws C.nr C.np C.lz h (length known.args.out.old) k e (omega (I.3, I.5.1)) HE k0 le OE in
-    let r : Result (ℕ × ℕ) Error = Err e in
-    subst (λ x. got x r known.args.out.new) (sym E) refl
+        ap (λ w. one inp dm k w C.lz h) (sym W) ∙ cg-err (one inp dm k known.window-ws.result C.lz h) e z2 o2 SV in
+    let E = I.5.2 ∙ lz2-one-err inp dm I.5.0 C.at C.ws C.nr C.np C.lz h known.args.limit k e (omega (I.3, I.5.1)) HE k0 le OE in
+    sym E
 
 pub lzma2-lzma2-chunks-preserved {𝓁} : lzma2-lzma2-chunks-preserved-goal {𝓁}
 lzma2-lzma2-chunks-preserved known =
@@ -996,7 +1030,7 @@ lzma2-lzma2-chunks-preserved known =
     let I = C.invariant in
     let inp : List ℕ = known.args.inp.now in
     let dm : ℕ = known.if-dict-lt4096.dmax in
-    let lim : ℕ = length known.args.out.old in
+    let lim : ℕ = known.args.limit in
     let h : List ℕ = take C.d C.out in
     let k : Hdr = known.in-Ok.field-0 in
     let F = known.fields_of-k in
@@ -1006,14 +1040,19 @@ lzma2-lzma2-chunks-preserved known =
     let SZ = known.hdr.ensures.sizes k known.in-Ok.is in
     let k0 : k.kind ≢ 0 = λ q. known.if-kind-eq0.is (sym (ap pk F.is) ∙ q) in
     let lh : length h ≡ C.d = grind (lengths, I.1) in
-    let le : length h + k.u ≤ lim = omega (lh, I.2, ap pu F.is, known.if-len-d.is, known.len.ensures.value) in
+    let le : length h + k.u ≤ lim = omega (lh, ap pu F.is, known.if-limit-d.is) in
     let n : ℕ = known.in-Ok-step.field-0 in
-    let o2 : List ℕ = known.borrow-step-2.new in
+    let o2 : List ℕ = known.borrow.new in
     let z2 : Lz = known.borrow-step.new in
     let W : known.window-ws.result ≡ cond k.reset (length h) C.ws = known.window-ws.ensures.value ∙ ap (λ w. cond k.reset w C.ws) (sym lh) in
     let r2 : Result ℕ Error = Ok n in
+    let S0 : List ℕ = known.as_mut_slice.result.old in
+    let HS : take C.d S0 ≡ h =
+        grown-prefix C.d C.out known.borrow-room.new S0 I.1 known.room.ensures.keeps known.as_mut_slice.ensures.before in
+    let SV0 : chunk_got (one inp dm k known.window-ws.result C.lz (take C.d S0)) r2 z2 o2 =
+        subst (λ x. chunk_got (one inp dm k known.window-ws.result C.lz (take C.d S0)) x z2 o2) known.in-Ok-step.is known.step.ensures.value in
     let SV : chunk_got (one inp dm k known.window-ws.result C.lz h) r2 z2 o2 =
-        subst (λ x. chunk_got (one inp dm k known.window-ws.result C.lz h) x z2 o2) known.in-Ok-step.is known.step.ensures.value in
+        subst (λ y. chunk_got (one inp dm k known.window-ws.result C.lz y) r2 z2 o2) HS SV0 in
     let G = cg-ok (one inp dm k known.window-ws.result C.lz h) n z2 o2 SV in
     let p : Lz × List ℕ = G.0 in
     let OE : one inp dm k (cond k.reset (length h) C.ws) C.lz h ≡ Ok p = ap (λ w. one inp dm k w C.lz h) (sym W) ∙ G.1 in
@@ -1025,8 +1064,14 @@ lzma2-lzma2-chunks-preserved known =
         ∙ lz2-cong inp dm (f - 1) (next_at k) at2 (cond k.reset (length h) C.ws) known.window-ws.result false (next_np k C.np)
             known.needs-np.result p.0 z2 p.1 (take n o2) lim (sym AT) (sym W) (sym NP) (sym G.2) (sym G.3) in
     let PL : C.d ≤ n = known.step.ensures.place n known.in-Ok-step.is in
-    ( omega (known.window-ws.ensures.below, PL), G.4, omega (known.borrow-step-2.length, I.2),
-      omega (AT, SZ.6), I.4, (f - 1, omega (I.5.1, AT, SZ.0, SZ.7, I.3), E) )
+    let o3 : List ℕ = known.borrow-as_mut_slice.new in
+    let OUT : o3 ≡ o2 = known.as_mut_slice.ensures.after ∙ known.end-value in
+    let E2 = E ∙ ap (λ o. lz2 inp dm (f - 1) at2 known.window-ws.result false known.needs-np.result z2 (take n o) lim) (sym OUT) in
+    let LO : length o3 ≡ length o2 = ap (λ o. length o) OUT in
+    let LS : length S0 ≡ length known.borrow-room.new = ap (λ o. length o) known.as_mut_slice.ensures.before in
+    ( omega (known.window-ws.ensures.below, PL), subst (λ o. n ≤ length o) (sym OUT) G.4,
+      omega (LO, known.borrow.length, LS, known.room.ensures.size.1),
+      omega (AT, SZ.6), I.4, (f - 1, omega (I.5.1, AT, SZ.0, SZ.7, I.3), E2) )
 
 -- ---- .xz
 
@@ -1131,3 +1176,243 @@ impl-LzmaReader-new-returns-clause-ok known v E =
         let clash : Err way.in-Err.field-0 ≡ Ok v = sym way.in-Err.is ∙ known.decode_lzma.ensures.value ∙ E in
         absurd (cc (clash))
     ]
+
+-- The reader holds what `decode_xz` gave, which is the definition's.
+pub impl-XzReader-new-returns-clause-ok {𝓁} : impl-XzReader-new-returns-clause-ok-goal {𝓁}
+impl-XzReader-new-returns-clause-ok known v E =
+    elim known.match-decode_xz.branch [
+    | inl way ↦
+        let f = way.in-Ok.field-0 in
+        let same : Ok f ≡ Ok v = sym way.in-Ok.is ∙ known.decode_xz.ensures.value ∙ E in
+        (_, way.value-is, cc (same), refl)
+    | inr way ↦
+        let clash : Err way.in-Err.field-0 ≡ Ok v = sym way.in-Err.is ∙ known.decode_xz.ensures.value ∙ E in
+        absurd (cc (clash))
+    ]
+
+-- ---- A whole .xz file
+
+pub xz-file-returns-then-not-zeros {𝓁} : xz-file-returns-then-not-zeros-goal {𝓁}
+xz-file-returns-then-not-zeros known =
+    let C = known.streams in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let il : C.i < length inp = omega (known.streams-test.is, known.len.ensures.value) in
+    let A : at inp C.i ≡ 0 = at-of-elem inp C.i known.element-inp.value known.element-inp.is il ∙ known.if-inp-eq0.is in
+    let L : ltb C.i (length inp) ≡ true = grind (il) in
+    let P : (not C.first && eqb (at inp C.i) 0) ≡ true = grind (A, known.if-not-first.is) in
+    let Z : (ltb (length inp) (C.i + 4) || not (zeros inp C.i (C.i + 4))) ≡ true =
+        elim known.after-if-len-i-then-inp-eq0.branch [
+        | inl way ↦ grind (way.if-len-i.is, known.len-then-inp-eq0.ensures.value)
+        | inr way ↦ grind (way.zeros.ensures.value, way.if-not-zeros.is)
+        ] in
+    sym (I.2.2 ∙ file-pad-err inp known.args.limit I.2.0 C.i C.out C.first (omega (I.2.1, il)) L P Z)
+
+pub xz-file-returns-in-Err {𝓁} : xz-file-returns-in-Err-goal {𝓁}
+xz-file-returns-in-Err known =
+    let C = known.streams in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let il : C.i < length inp = omega (known.streams-test.is, known.len.ensures.value) in
+    let L : ltb C.i (length inp) ≡ true = grind (il) in
+    let P : (not C.first && eqb (at inp C.i) 0) ≡ false =
+        elim known.not-then-not-first.branch [
+        | inl way ↦ grind (way.if-not-first.is)
+        | inr way ↦
+            let A : at inp C.i ≡ way.element-inp.value = at-of-elem inp C.i way.element-inp.value way.element-inp.is il in
+            grind (A, way.if-inp-eq0.is)
+        ] in
+    let e : Error = known.in-Err.field-0 in
+    let S : xstream inp C.i C.out known.args.limit ≡ Err e = sym known.stream.ensures.value ∙ known.in-Err.is in
+    sym (I.2.2 ∙ file-stream-err inp known.args.limit I.2.0 C.i C.out C.first e (omega (I.2.1, il)) L P S)
+
+pub xz-file-streams-preserved {𝓁} : xz-file-streams-preserved-goal {𝓁}
+xz-file-streams-preserved known =
+    let C = known.streams in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let il : C.i < length inp = omega (known.streams-test.is, known.len.ensures.value) in
+    let L : ltb C.i (length inp) ≡ true = grind (il) in
+    elim known.after-if-not-first.branch [
+    | inl way ↦
+        let A : at inp C.i ≡ 0 = at-of-elem inp C.i way.element-inp.value way.element-inp.is il ∙ way.if-inp-eq0.is in
+        let P : (not C.first && eqb (at inp C.i) 0) ≡ true = grind (A, way.if-not-first.is) in
+        let Z : (ltb (length inp) (C.i + 4) || not (zeros inp C.i (C.i + 4))) ≡ false =
+            grind (way.if-len-i.is, way.len-then-inp-eq0.ensures.value, way.zeros.ensures.value, way.if-not-zeros.is) in
+        let E = I.2.2 ∙ file-pad-ok inp lim I.2.0 C.i C.out C.first (omega (I.2.1, il)) L P Z in
+        rw (way.out-is, way.first-is, way.i-is, way.i.is)
+          (omega (way.if-len-i.is, way.len-then-inp-eq0.ensures.value), I.1, (I.2.0 - 1, omega (I.2.1, il), E))
+    | inr way ↦
+        let P : (not C.first && eqb (at inp C.i) 0) ≡ false =
+            elim way.not-then-not-first.branch [
+            | inl w2 ↦ grind (w2.if-not-first.is)
+            | inr w2 ↦
+                let A : at inp C.i ≡ w2.element-inp.value = at-of-elem inp C.i w2.element-inp.value w2.element-inp.is il in
+                grind (A, w2.if-inp-eq0.is)
+            ] in
+        let s : List ℕ × ℕ = way.in-Ok.field-0 in
+        let S : xstream inp C.i C.out lim ≡ Ok s = sym way.stream.ensures.value ∙ way.in-Ok.is in
+        let PL = way.stream.ensures.place s way.in-Ok.is in
+        let E = I.2.2 ∙ file-stream-ok inp lim I.2.0 C.i C.out C.first s (omega (I.2.1, il)) L P S in
+        rw (way.out-is, way.first-is, way.i-is) (PL.2, PL.0, (I.2.0 - 1, omega (I.2.1, il, PL.1), E))
+    ]
+
+pub xz-file-returns-then-first {𝓁} : xz-file-returns-then-first-goal {𝓁}
+xz-file-returns-then-first known =
+    let C = known.streams in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let L : ltb C.i (length inp) ≡ false = grind (known.streams-test.is, known.len.ensures.value) in
+    let D = file-done inp known.args.limit I.2.0 C.i C.out C.first (omega (I.0, I.2.1)) L in
+    let F : cond C.first (Err Eof) (Ok C.out) ≡ cond true (Err Eof) (Ok C.out) = ap (λ b. cond b (Err Eof) (Ok C.out)) known.if-first.is in
+    sym (I.2.2 ∙ D ∙ F)
+
+pub xz-file-returns {𝓁} : xz-file-returns-goal {𝓁}
+xz-file-returns known =
+    let C = known.streams in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let L : ltb C.i (length inp) ≡ false = grind (known.streams-test.is, known.len.ensures.value) in
+    let D = file-done inp known.args.limit I.2.0 C.i C.out C.first (omega (I.0, I.2.1)) L in
+    let F : cond C.first (Err Eof) (Ok C.out) ≡ cond false (Err Eof) (Ok C.out) = ap (λ b. cond b (Err Eof) (Ok C.out)) known.if-first.is in
+    sym (I.2.2 ∙ D ∙ F)
+
+pub xz-stream-blocks-init {𝓁} : xz-stream-blocks-init-goal {𝓁}
+xz-stream-blocks-init known =
+    let inp : List ℕ = known.args.inp.now in
+    let SZ = known.sheader.ensures.sizes known.in-Ok.field-0 known.in-Ok.is in
+    rw (known.p.is, known.new-ups.ensures.value, known.new-uns.ensures.value)
+      (omega, SZ.0, known.requires.1, refl, (length inp + 1, omega, refl))
+
+pub xz-stream-returns-in-Err-2 {𝓁} : xz-stream-returns-in-Err-2-goal {𝓁}
+xz-stream-returns-in-Err-2 known =
+    let C = known.blocks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let t : ℕ = known.in-Ok.field-0 in
+    let S : sheader inp known.args.i ≡ Ok t = sym known.sheader.ensures.value ∙ known.in-Ok.is in
+    let e : Error = known.in-Err-block.field-0 in
+    let pl : C.p < length inp = omega (known.if-p-len.is, known.len.ensures.value) in
+    let T : (ltb C.p (length inp) && not (eqb (at inp C.p) 0)) ≡ true = grind (pl, known.byte.ensures.value, known.if-byte-ne0.is) in
+    let R : lim - length C.out ≡ lim - known.len-then-byte-ne0.result = ap (λ n. lim - n) (sym known.len-then-byte-ne0.ensures.value) in
+    let B : xblock inp C.p t (lim - length C.out) ≡ Err e =
+        ap (λ r. xblock inp C.p t r) R ∙ sym known.block.ensures.value ∙ known.in-Err-block.is in
+    let G : xstream inp known.args.i known.args.out lim ≡ Err e =
+        stream-of inp known.args.i known.args.out lim t S
+        ∙ ap (λ r. xstream_end inp t r) (I.4.2 ∙ blocks-err inp t lim I.4.0 C.p C.out C.ups C.uns e (omega (pl, I.4.1)) T B) in
+    sym G
+
+pub xz-stream-blocks-preserved {𝓁} : xz-stream-blocks-preserved-goal {𝓁}
+xz-stream-blocks-preserved known =
+    let C = known.blocks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let t : ℕ = known.in-Ok.field-0 in
+    let S : sheader inp known.args.i ≡ Ok t = sym known.sheader.ensures.value ∙ known.in-Ok.is in
+    let pl : C.p < length inp = omega (known.if-p-len.is, known.len.ensures.value) in
+    let T : (ltb C.p (length inp) && not (eqb (at inp C.p) 0)) ≡ true = grind (pl, known.byte.ensures.value, known.if-byte-ne0.is) in
+    let w : List ℕ × ℕ × ℕ = known.in-Ok-block.field-0 in
+    let R : lim - length C.out ≡ lim - known.len-then-byte-ne0.result = ap (λ n. lim - n) (sym known.len-then-byte-ne0.ensures.value) in
+    let B : xblock inp C.p t (lim - length C.out) ≡ Ok w =
+        ap (λ r. xblock inp C.p t r) R ∙ sym known.block.ensures.value ∙ known.in-Ok-block.is in
+    let PL = known.block.ensures.place w known.in-Ok-block.is in
+    let E = I.4.2 ∙ blocks-ok inp t lim I.4.0 C.p C.out C.ups C.uns w (omega (pl, I.4.1)) T B in
+    let LW : known.len-then-byte-ne0-2.result ≡ length w.0 = known.len-then-byte-ne0-2.ensures.value in
+    rw (known.append.ensures.elements, known.push.ensures.value, known.push-then-byte-ne0.ensures.value, LW)
+      ( omega (I.0, PL.0), PL.1,
+        grind (lengths, I.2, PL.2, known.len-then-byte-ne0.ensures.value),
+        grind (lengths, I.3),
+        (I.4.0 - 1, omega (I.4.1, pl, PL.0), E) )
+
+pub xz-stream-returns-then-p-len {𝓁} : xz-stream-returns-then-p-len-goal {𝓁}
+xz-stream-returns-then-p-len known =
+    let C = known.blocks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let t : ℕ = known.in-Ok.field-0 in
+    let S : sheader inp known.args.i ≡ Ok t = sym known.sheader.ensures.value ∙ known.in-Ok.is in
+    let T : (ltb C.p (length inp) && not (eqb (at inp C.p) 0)) ≡ false =
+        elim known.not-then-p-len.branch [
+        | inl way ↦ grind (way.if-p-len.is, known.len.ensures.value)
+        | inr way ↦ grind (way.byte.ensures.value, way.if-byte-ne0.is)
+        ] in
+    let A = stream-after inp known.args.i lim t I.4.0 C.p known.args.out C.out C.ups C.uns S (omega (I.1, I.4.1)) I.4.2 T in
+    let LP : leb (length inp) C.p ≡ true = grind (known.if-p-len-2.is, known.len-2.ensures.value) in
+    sym (A ∙ end-eof inp t C.p C.out C.ups C.uns LP)
+
+pub xz-stream-returns-in-Err-3 {𝓁} : xz-stream-returns-in-Err-3-goal {𝓁}
+xz-stream-returns-in-Err-3 known =
+    let C = known.blocks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let t : ℕ = known.in-Ok.field-0 in
+    let S : sheader inp known.args.i ≡ Ok t = sym known.sheader.ensures.value ∙ known.in-Ok.is in
+    let T : (ltb C.p (length inp) && not (eqb (at inp C.p) 0)) ≡ false =
+        elim known.not-then-p-len.branch [
+        | inl way ↦ grind (way.if-p-len.is, known.len.ensures.value)
+        | inr way ↦ grind (way.byte.ensures.value, way.if-byte-ne0.is)
+        ] in
+    let A = stream-after inp known.args.i lim t I.4.0 C.p known.args.out C.out C.ups C.uns S (omega (I.1, I.4.1)) I.4.2 T in
+    let LP : leb (length inp) C.p ≡ false = grind (known.if-p-len-2.is, known.len-2.ensures.value) in
+    let U : known.deref.result.now ≡ C.ups = known.deref.ensures.value in
+    let N : known.deref-2.result.now ≡ C.uns = known.deref-2.ensures.value in
+    let IX : index inp C.p known.deref.result.now known.deref-2.result.now ≡ index inp C.p C.ups C.uns =
+        ap (λ u. index inp C.p u known.deref-2.result.now) U ∙ ap (λ u. index inp C.p C.ups u) N in
+    let e : Error = known.in-Err-index.field-0 in
+    let X : index inp C.p C.ups C.uns ≡ Err e = sym IX ∙ sym known.index.ensures.value ∙ known.in-Err-index.is in
+    sym (A ∙ end-index-err inp t C.p C.out C.ups C.uns e LP X)
+
+pub xz-stream-returns-in-Err-4 {𝓁} : xz-stream-returns-in-Err-4-goal {𝓁}
+xz-stream-returns-in-Err-4 known =
+    let C = known.blocks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let t : ℕ = known.in-Ok.field-0 in
+    let S : sheader inp known.args.i ≡ Ok t = sym known.sheader.ensures.value ∙ known.in-Ok.is in
+    let T : (ltb C.p (length inp) && not (eqb (at inp C.p) 0)) ≡ false =
+        elim known.not-then-p-len.branch [
+        | inl way ↦ grind (way.if-p-len.is, known.len.ensures.value)
+        | inr way ↦ grind (way.byte.ensures.value, way.if-byte-ne0.is)
+        ] in
+    let A = stream-after inp known.args.i lim t I.4.0 C.p known.args.out C.out C.ups C.uns S (omega (I.1, I.4.1)) I.4.2 T in
+    let LP : leb (length inp) C.p ≡ false = grind (known.if-p-len-2.is, known.len-2.ensures.value) in
+    let U : known.deref.result.now ≡ C.ups = known.deref.ensures.value in
+    let N : known.deref-2.result.now ≡ C.uns = known.deref-2.ensures.value in
+    let IX : index inp C.p known.deref.result.now known.deref-2.result.now ≡ index inp C.p C.ups C.uns =
+        ap (λ u. index inp C.p u known.deref-2.result.now) U ∙ ap (λ u. index inp C.p C.ups u) N in
+    let q : ℕ = known.in-Ok-index.field-0 in
+    let e : Error = known.in-Err-footer.field-0 in
+    let X : index inp C.p C.ups C.uns ≡ Ok q = sym IX ∙ sym known.index.ensures.value ∙ known.in-Ok-index.is in
+    let F : footer inp q t (q - C.p) ≡ Err e = sym known.footer.ensures.value ∙ known.in-Err-footer.is in
+    sym (A ∙ end-footer-err inp t C.p q C.out C.ups C.uns e LP X F)
+
+pub xz-stream-returns {𝓁} : xz-stream-returns-goal {𝓁}
+xz-stream-returns known =
+    let C = known.blocks in
+    let I = C.invariant in
+    let inp : List ℕ = known.args.inp.now in
+    let lim : ℕ = known.args.limit in
+    let t : ℕ = known.in-Ok.field-0 in
+    let S : sheader inp known.args.i ≡ Ok t = sym known.sheader.ensures.value ∙ known.in-Ok.is in
+    let T : (ltb C.p (length inp) && not (eqb (at inp C.p) 0)) ≡ false =
+        elim known.not-then-p-len.branch [
+        | inl way ↦ grind (way.if-p-len.is, known.len.ensures.value)
+        | inr way ↦ grind (way.byte.ensures.value, way.if-byte-ne0.is)
+        ] in
+    let A = stream-after inp known.args.i lim t I.4.0 C.p known.args.out C.out C.ups C.uns S (omega (I.1, I.4.1)) I.4.2 T in
+    let LP : leb (length inp) C.p ≡ false = grind (known.if-p-len-2.is, known.len-2.ensures.value) in
+    let U : known.deref.result.now ≡ C.ups = known.deref.ensures.value in
+    let N : known.deref-2.result.now ≡ C.uns = known.deref-2.ensures.value in
+    let IX : index inp C.p known.deref.result.now known.deref-2.result.now ≡ index inp C.p C.ups C.uns =
+        ap (λ u. index inp C.p u known.deref-2.result.now) U ∙ ap (λ u. index inp C.p C.ups u) N in
+    let q : ℕ = known.in-Ok-index.field-0 in
+    let r : ℕ = known.in-Ok-footer.field-0 in
+    let X : index inp C.p C.ups C.uns ≡ Ok q = sym IX ∙ sym known.index.ensures.value ∙ known.in-Ok-index.is in
+    let F : footer inp q t (q - C.p) ≡ Ok r = sym known.footer.ensures.value ∙ known.in-Ok-footer.is in
+    sym (A ∙ end-ok inp t C.p q r C.out C.ups C.uns LP X F)

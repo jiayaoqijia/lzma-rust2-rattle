@@ -6,8 +6,8 @@ model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8
 has the details.
 
 > [!IMPORTANT]
-> **Only tested, not proved:** that `decode_xz` joins the proved pieces into the blocks, streams and file that the
-> .xz format defines, on 6,887 files against the crate and the reference `xz`. **Missing:** the BCJ and delta
+> **Only tested, not proved:** that the definitions say what the LZMA specification and the .xz format mean, on
+> 6,887 files against the crate and the reference `xz`. **Missing:** the BCJ and delta
 > filters, the encoders, multithreading, LZIP and preset dictionaries. **Neither proved nor tested:** anything about
 > time.
 
@@ -17,8 +17,9 @@ has the details.
 function, the public ones and those inside. Every index, every subtraction, every shift and every cast is proved to be
 in range, so a damaged or hostile file can't make the decoder read or write out of bounds, overflow, or loop forever.
 
-**The output stays within what it was given.** Each decoder writes only into a buffer of `limit` bytes, allocated
-once, and gives at most that many. A match is checked against the start of its window and the dictionary before it is
+**The output stays within what it was given.** Each decoder gives at most `limit` bytes. A `.lzma` file is decoded
+into a buffer of its limit, or its stated size if smaller, allocated once; LZMA2 grows its buffer before each chunk,
+never past the limit, and `room` is proved to keep the bytes that were there. A match is checked against the start of its window and the dictionary before it is
 copied, and `copy_match` asks for that in its contract.
 
 **`.lzma` and raw LZMA2 are decoded exactly.** `decode_lzma` is proved equal to `lzma_file`, and `decode_lzma2` to
@@ -48,7 +49,11 @@ function is proved equal to its definition, with its error:
 - `bheader` and `dict_of` (3.1, 5.3.1): the size of a Block Header, its flags, its optional sizes, its one filter,
   which must be LZMA2, the dictionary of its properties, the padding and the CRC-32;
 - `check` (3.4): the CRC-32, CRC-64 or SHA-256 of a block, little-endian for the CRCs;
-- `record`, `index_end` and `index` (4): each record against its block, then the padding and the CRC-32.
+- `record`, `index_end` and `index` (4): each record against its block, then the padding and the CRC-32;
+- `block`, `stream` and `file` (3, 2.1, 2.2): a block with the sizes its header gives, its padding and its check; a
+  stream of blocks up to the Index, the Index against them and the footer; and streams with their padding. `decode_xz`
+  is proved equal to `xz_file`, the whole `Result`, and `XzReader::new` holds its bytes from place 0 exactly when the
+  definition gives them.
 
 **The checks are the CRC-32, CRC-64 and SHA-256 of the data.** `crc32` and `crc64` call a copy of
 [crc-rattle](https://github.com/jiayaoqijia/crc-rattle), proved equal to its definition of a CRC with the parameters of
@@ -69,7 +74,8 @@ A program of yours that uses the library needs its own build, and gets its own p
 
 | Question | What there is instead |
 |:--|:--|
-| Does `decode_xz` give the file of the format? | Each piece is proved; that `block`, `stream` and `file` call them in the right order, and keep the sizes and the place right, is tested on 6,887 files |
+| Do the definitions say what the documents mean? | They follow them section by section, and 6,887 files compare them with two other decoders |
+| How much memory does it take? | At most the limit for the output; a `.xz` file can need about twice it while a block is joined. Not proved |
 | Does it behave as the Rust crate does? | On every file that the tests keep, where the crate and the reference `xz` give the same answer, the port gives it too. Files left out, since decoders judge a damaged file differently: 730 |
 | Does the time depend on the data? | Yes |
 | Is it fast? | [Benchmarks](README.md#benchmarks), and nothing is proved |

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 // `bench-rust DIR` times the Rust crate on the files in DIR. `bench-rust --make DIR` makes those files first, with
-// the reference `xz`, which has to be on the PATH.
+// the reference `xz`, which has to be on the PATH, and builds the files of the growth table by hand.
 
 mod api;
 #[path = "../../src/times.rs"]
@@ -74,10 +74,94 @@ fn make(dir: &str) {
     }
 }
 
+// ---- .xz files built by hand, for the growth table (The .xz File Format, version 1.2.1)
+
+fn crc32(b: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &x in b {
+        c ^= x as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+fn varint(v: &mut Vec<u8>, mut n: u64) {
+    while n >= 0x80 {
+        v.push(n as u8 | 0x80);
+        n >>= 7;
+    }
+    v.push(n as u8);
+}
+
+// LZMA2 data of `chunks` uncompressed chunks of one byte each, the first one resetting the dictionary.
+fn lzma2(chunks: usize) -> (Vec<u8>, Vec<u8>) {
+    let (mut v, mut out) = (Vec::new(), Vec::new());
+    for i in 0..chunks {
+        let b = b'a' + (i % 26) as u8;
+        v.extend_from_slice(&[if i == 0 { 1 } else { 2 }, 0, 0, b]);
+        out.push(b);
+    }
+    v.push(0);
+    (v, out)
+}
+
+// A Block with one LZMA2 filter (4 KiB dictionary) and a CRC32 check, with its Unpadded and Uncompressed Sizes.
+fn block(chunks: usize) -> (Vec<u8>, u64, u64) {
+    let mut v = vec![2, 0, 0x21, 1, 0, 0, 0, 0];
+    let c = crc32(&v);
+    v.extend_from_slice(&c.to_le_bytes());
+    let (data, out) = lzma2(chunks);
+    v.extend_from_slice(&data);
+    let unpadded = v.len() as u64 + 4;
+    while v.len() % 4 != 0 {
+        v.push(0);
+    }
+    v.extend_from_slice(&crc32(&out).to_le_bytes());
+    (v, unpadded, out.len() as u64)
+}
+
+fn stream(blocks: usize, chunks: usize) -> Vec<u8> {
+    let mut v = vec![0xfd, b'7', b'z', b'X', b'Z', 0, 0, 1];
+    v.extend_from_slice(&crc32(&[0, 1]).to_le_bytes());
+    let mut index = vec![0];
+    varint(&mut index, blocks as u64);
+    for _ in 0..blocks {
+        let (b, unpadded, size) = block(chunks);
+        v.extend_from_slice(&b);
+        varint(&mut index, unpadded);
+        varint(&mut index, size);
+    }
+    while index.len() % 4 != 0 {
+        index.push(0);
+    }
+    let c = crc32(&index);
+    index.extend_from_slice(&c.to_le_bytes());
+    v.extend_from_slice(&index);
+    let mut tail = ((index.len() / 4 - 1) as u32).to_le_bytes().to_vec();
+    tail.extend_from_slice(&[0, 1]);
+    v.extend_from_slice(&crc32(&tail).to_le_bytes());
+    v.extend_from_slice(&tail);
+    v.extend_from_slice(b"YZ");
+    v
+}
+
+fn growth(dir: &str) {
+    for n in [1000, 2000, 4000] {
+        std::fs::write(format!("{}/blocks-{}.xz", dir, n), stream(n, 1)).unwrap();
+        std::fs::write(format!("{}/streams-{}.xz", dir, n), stream(1, 1).repeat(n)).unwrap();
+    }
+    for n in [10000, 20000, 40000] {
+        std::fs::write(format!("{}/chunks-{}.xz", dir, n), stream(1, n)).unwrap();
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() > 2 && a[1] == "--make" {
         make(&a[2]);
+        growth(&a[2]);
         return;
     }
     times::all(a.get(1).map(|s| s.as_str()).unwrap_or("bench/data"));

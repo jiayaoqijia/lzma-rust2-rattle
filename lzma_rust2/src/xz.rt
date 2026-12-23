@@ -316,13 +316,13 @@ pub fn index(inp: &[u8], p: usize, ups: &[u64], uns: &[u64]) -> Result<usize, Er
     index_end(inp, p, q)
 }
 
-/// The Block at place `p` of a stream with check type `t`, decoded into `out` from place `d`. It gives the number of
-/// bytes out, the place after the Block, and its Unpadded Size.
-pub fn block(inp: &[u8], p: usize, t: u32, out: &mut [u8], d: usize) -> Result<(usize, usize, u64), Error>
-    requires { (p < length inp.now) × (specs.at inp.now p ≢ 0) × (d ≤ length out.old) }
-    ensures size { length out.new ≡ length out.old }
+/// The Block at place `p` of a stream with check type `t`, into at most `room` bytes. It gives its bytes, the place
+/// after the Block, and its Unpadded Size.
+pub fn block(inp: &[u8], p: usize, t: u32, room: usize) -> Result<(Vec<u8>, usize, u64), Error>
+    requires { (p < length inp.now) × (specs.at inp.now p ≢ 0) }
+    ensures { result ≡ specs.xblock inp.now p t room }
     ensures place {
-        (w : ℕ × ℕ × ℕ) → result ≡ Ok w → (p < w.1) × (w.1 ≤ length inp.now) × (d + w.0 ≤ length out.old)
+        (w : List ℕ × ℕ × ℕ) → result ≡ Ok w → (p < w.1) × (w.1 ≤ length inp.now) × (length w.0 ≤ room)
     }
 {
     let b = match bheader(inp, p) {
@@ -330,18 +330,19 @@ pub fn block(inp: &[u8], p: usize, t: u32, out: &mut [u8], d: usize) -> Result<(
         Err(e) => return Err(e),
     };
     let s = p + b.hsize;
-    let r = match lzma2::lzma2(&inp[s..], b.dict, &mut out[d..]) {
+    let r = match lzma2::lzma2(&inp[s..], b.dict, room) {
         Ok(v) => v,
         Err(e) => return Err(e),
     };
-    if b.has_u && r.0 as u64 != b.usz {
+    let (v, used) = r;
+    if b.has_u && v.len() as u64 != b.usz {
         return Err(Error::Data);
     }
-    if b.has_c && r.1 as u64 != b.csz {
+    if b.has_c && used as u64 != b.csz {
         return Err(Error::Data);
     }
-    let q = s + r.1;
-    let pad = (4 - (b.hsize + r.1) % 4) % 4;
+    let q = s + used;
+    let pad = (4 - (b.hsize + used) % 4) % 4;
     let cs = check_size(t);
     if inp.len() < q + pad + cs {
         return Err(Error::Eof);
@@ -349,18 +350,19 @@ pub fn block(inp: &[u8], p: usize, t: u32, out: &mut [u8], d: usize) -> Result<(
     if !zeros(inp, q, q + pad) {
         return Err(Error::Data);
     }
-    if !check(t, &out[d..d + r.0], inp, q + pad) {
+    if !check(t, &v, inp, q + pad) {
         return Err(Error::Check);
     }
-    Ok((r.0, q + pad + cs, (b.hsize + r.1 + cs) as u64))
+    Ok((v, q + pad + cs, (b.hsize + used + cs) as u64))
 }
 
-/// The stream at place `i`, decoded into `out` from place `d`. It gives the end of the output and of the stream.
-pub fn stream(inp: &[u8], i: usize, out: &mut [u8], d0: usize) -> Result<(usize, usize), Error>
-    requires { (i < length inp.now) × (d0 ≤ length out.old) }
-    ensures size { length out.new ≡ length out.old }
+/// The stream at place `i`, its bytes put after those of `out`, at most `limit` bytes in all. It gives the bytes and
+/// the end of the stream.
+pub fn stream(inp: &[u8], i: usize, mut out: Vec<u8>, limit: usize) -> Result<(Vec<u8>, usize), Error>
+    requires { (i < length inp.now) × (length out ≤ limit) }
+    ensures { result ≡ specs.xstream inp.now i out limit }
     ensures place {
-        (w : ℕ × ℕ) → result ≡ Ok w → (d0 ≤ w.0) × (w.0 ≤ length out.old) × (i < w.1) × (w.1 ≤ length inp.now)
+        (w : List ℕ × ℕ) → result ≡ Ok w → (length w.0 ≤ limit) × (i < w.1) × (w.1 ≤ length inp.now)
     }
 {
     let t = match sheader(inp, i) {
@@ -370,16 +372,16 @@ pub fn stream(inp: &[u8], i: usize, out: &mut [u8], d0: usize) -> Result<(usize,
     let mut ups: Vec<u64> = Vec::new();
     let mut uns: Vec<u64> = Vec::new();
     let mut p = i + 12;
-    let mut d = d0;
     'blocks: while p < inp.len() && byte(inp, p) != 0 {
-        let w = match block(inp, p, t, out, d) {
+        let w = match block(inp, p, t, limit - out.len()) {
             Ok(v) => v,
             Err(e) => return Err(e),
         };
-        ups.push(w.2);
-        uns.push(w.0 as u64);
-        d = d + w.0;
-        p = w.1;
+        let (mut v, q, u) = w;
+        ups.push(u);
+        uns.push(v.len() as u64);
+        out.append(&mut v);
+        p = q;
     }
     if p >= inp.len() {
         return Err(Error::Eof);
@@ -392,17 +394,17 @@ pub fn stream(inp: &[u8], i: usize, out: &mut [u8], d0: usize) -> Result<(usize,
         Ok(v) => v,
         Err(e) => return Err(e),
     };
-    Ok((d, e))
+    Ok((out, e))
 }
 
-/// A whole .xz file: one or more streams, with Stream Padding of 4 zero bytes at a time between and after them. It
-/// gives the number of bytes out.
-pub fn file(inp: &[u8], out: &mut [u8]) -> Result<usize, Error>
-    ensures size { length out.new ≡ length out.old }
-    ensures place { (n : ℕ) → result ≡ Ok n → n ≤ length out.old }
+/// A whole .xz file: one or more streams, with Stream Padding of 4 zero bytes at a time between and after them, into
+/// at most `limit` bytes.
+pub fn file(inp: &[u8], limit: usize) -> Result<Vec<u8>, Error>
+    ensures { result ≡ specs.xz_file inp.now limit }
+    ensures place { (v : List ℕ) → result ≡ Ok v → length v ≤ limit }
 {
+    let mut out: Vec<u8> = Vec::new();
     let mut i: usize = 0;
-    let mut d: usize = 0;
     let mut first = true;
     'streams: while i < inp.len() {
         if !first && inp[i] == 0 {
@@ -411,17 +413,18 @@ pub fn file(inp: &[u8], out: &mut [u8]) -> Result<usize, Error>
             }
             i += 4;
         } else {
-            let w = match stream(inp, i, out, d) {
+            let w = match stream(inp, i, out, limit) {
                 Ok(v) => v,
                 Err(e) => return Err(e),
             };
-            d = w.0;
-            i = w.1;
+            let (o, e) = w;
+            out = o;
+            i = e;
             first = false;
         }
     }
     if first {
         return Err(Error::Eof);
     }
-    Ok(d)
+    Ok(out)
 }

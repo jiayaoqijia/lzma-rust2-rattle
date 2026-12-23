@@ -15,33 +15,52 @@ const FILES: [&str; 7] = [
     "text-1m-6.lzma",
 ];
 
+// Files that `--make` builds by hand to time how decoding grows: n, 2n and 4n tiny Blocks in one Stream (with an
+// Index of as many records), Streams of one Block each, and one-byte LZMA2 chunks in one Block.
+const GROWTH: [&str; 9] = [
+    "blocks-1000.xz", "blocks-2000.xz", "blocks-4000.xz", "streams-1000.xz", "streams-2000.xz", "streams-4000.xz",
+    "chunks-10000.xz", "chunks-20000.xz", "chunks-40000.xz",
+];
+
 pub fn all(dir: &str) {
     for name in FILES {
-        let path = format!("{}/{}", dir, name);
-        let input = match std::fs::read(&path) {
-            Ok(d) => d,
-            Err(_) => {
-                println!("cannot read {}: make bench/data first", path);
-                return;
-            }
-        };
-        let lzma = name.ends_with(".lzma");
-        let n = api::decode(lzma, &input);
-        // Enough rounds for about 20 ms a run.
-        let t = Instant::now();
-        black_box(api::decode(lzma, black_box(&input)));
-        let once = t.elapsed().as_nanos() as u64;
-        let rounds = if once == 0 { 1000 } else { (20_000_000 / once).max(1).min(100000) };
-        let mut best = u64::MAX;
-        for _ in 0..RUNS {
-            let t = Instant::now();
-            for _ in 0..rounds {
-                black_box(api::decode(lzma, black_box(&input)));
-            }
-            best = best.min(t.elapsed().as_nanos() as u64);
+        if !one(dir, name) {
+            return;
         }
-        let ns = best / rounds;
-        let mbs = if ns == 0 { 0 } else { n as u64 * 1000 / ns };
-        println!("{:<16} {:>8} bytes {:>10}.{} µs {:>6} MB/s", name, n, ns / 1000, (ns % 1000) / 100, mbs);
     }
+    for name in GROWTH {
+        if !one(dir, name) {
+            return;
+        }
+    }
+}
+
+fn one(dir: &str, name: &str) -> bool {
+    let path = format!("{}/{}", dir, name);
+    let input = match std::fs::read(&path) {
+        Ok(d) => d,
+        Err(_) => {
+            println!("cannot read {}: make bench/data first", path);
+            return false;
+        }
+    };
+    let lzma = name.ends_with(".lzma");
+    let n = api::decode(lzma, &input);
+    // Enough rounds for about 20 ms a run.
+    let t = Instant::now();
+    black_box(api::decode(lzma, black_box(&input)));
+    let once = t.elapsed().as_nanos() as u64;
+    let rounds = if once == 0 { 1000 } else { (20_000_000 / once).max(1).min(100000) };
+    let mut best = u64::MAX;
+    for _ in 0..RUNS {
+        let t = Instant::now();
+        for _ in 0..rounds {
+            black_box(api::decode(lzma, black_box(&input)));
+        }
+        best = best.min(t.elapsed().as_nanos() as u64);
+    }
+    let ns = best / rounds;
+    let mbs = if ns == 0 { 0 } else { n as u64 * 1000 / ns };
+    println!("{:<16} {:>8} bytes {:>10}.{} µs {:>6} MB/s", name, n, ns / 1000, (ns % 1000) / 100, mbs);
+    true
 }

@@ -8,8 +8,7 @@ license: GPL-3.0-only
 
 The decoders of the Rust crate `lzma-rust2` 0.27.0, for `.lzma` files, raw LZMA2 streams and `.xz` files. Every
 function is proved to end and never to panic, for every input. `.lzma` and raw LZMA2 are proved to decode exactly as
-the LZMA specification defines them, and each piece of a `.xz` file is proved against The .xz File Format. That the
-pieces together decode a whole `.xz` file is tested, not proved.
+the LZMA specification defines them, and a whole `.xz` file is proved to decode as The .xz File Format defines it.
 
 ## Set up
 
@@ -51,8 +50,8 @@ let mut r = XzReader::new(input, 1 << 20)?;
 let got = r.read(&mut piece);               // 0 at the end
 ```
 
-- **The memory is the limit**: each call allocates a buffer of `limit` bytes once, decodes into it, and cuts it to
-  the bytes that came out.
+- **The output is at most the limit**: LZMA2 and `.xz` grow their buffer as it is needed; a `.lzma` file takes its
+  limit, or its stated size if smaller, at once. A `.xz` file can need about twice the limit while a block is joined.
 - **Errors are values**, one of five: `Eof` (cut short), `Data` (damaged), `Check` (a CRC or a hash differs),
   `Unsupported` (a filter, a check type or a flag that the port lacks) and `Limit` (more than `limit` bytes).
 - **Strict**: a range decoder that doesn't end with a code of 0, an LZMA2 chunk that doesn't use up its bytes, and an
@@ -65,7 +64,8 @@ let got = r.read(&mut piece);               // 0 at the end
 |:--|:--|
 | `decode_lzma(input, limit)` | `result ≡ lzma_file input.now limit`, the whole `Result` |
 | `decode_lzma2(input, dict, limit)` | `result ≡ bytes_of (lzma2 input.now dict limit)`, the whole `Result` |
-| `decode_xz(input, limit)` | `result ≡ Ok v → length v ≤ limit` |
+| `decode_xz(input, limit)` | `result ≡ xz_file input.now limit`, the whole `Result`, and `result ≡ Ok v → length v ≤ limit` |
+| `XzReader::new(input, limit)` | The same as `LzmaReader::new`, with `xz_file input.now limit` |
 | `LzmaReader::new(input, limit)` | Ok with `out ≡ v` and `pos ≡ 0` when `lzma_file input.now limit ≡ Ok v`; the definition's `Err e` otherwise |
 | `Lzma2Reader::new(input, dict, limit)` | The same, with `bytes_of (lzma2 input.now dict limit)` |
 | `read(buf)` of each reader | `result ≡ min (length buf.old) (left)`, and `buf.new ≡ take result (drop pos out) ++ drop result buf.old` |
@@ -79,7 +79,5 @@ below 128 is a whole integer, `dict_of-least`, that a dictionary has at least 4 
 
 ## Don't
 
-- Don't assume the content of a `.xz` file is proved to be the file's: that is tested on 6,887 files, not proved.
-  `.lzma` and raw LZMA2 are proved.
-- Don't pass a limit that you can't afford: it is allocated up front, whatever the input.
+- Don't pass a limit that you can't afford: a `.lzma` file may take it at once, and the others may grow to it.
 - Don't take the time of a call as independent of the data. It isn't proved.
